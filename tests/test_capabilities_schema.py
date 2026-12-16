@@ -97,7 +97,15 @@ def _errors(validator, payload):
     return [e.message for e in validator.iter_errors(payload)]
 
 
-class CapabilitiesSchemaTests(unittest.TestCase):
+class _SchemaAssertions:
+    def assertValid(self, payload):
+        self.assertEqual(_errors(self.validator, payload), [])
+
+    def assertInvalid(self, payload):
+        self.assertNotEqual(_errors(self.validator, payload), [], "payload unexpectedly valid")
+
+
+class CapabilitiesSchemaTests(_SchemaAssertions, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.validator = _load_validator()
@@ -110,24 +118,16 @@ class CapabilitiesSchemaTests(unittest.TestCase):
     def _command(self, command_id):
         return next(c for c in self.payload["commands"] if c["id"] == command_id)
 
-    def assertValid(self, payload):
-        self.assertEqual(_errors(self.validator, payload), [])
-
-    def assertInvalid(self, payload):
-        self.assertNotEqual(_errors(self.validator, payload), [], "payload unexpectedly valid")
-
     def test_base_payload_is_valid(self):
         self.assertValid(self.payload)
 
     def test_protocol_section_8_example_is_valid(self):
         self.assertValid(_protocol_example_payload())
 
-    # SC01
     def test_schema_version_must_be_1(self):
         self.payload["schema_version"] = 2
         self.assertInvalid(self.payload)
 
-    # S02
     def test_unknown_parameter_type_fails(self):
         self._command("display_text")["parameters"][0]["type"] = "color"
         self.assertInvalid(self.payload)
@@ -157,7 +157,6 @@ class CapabilitiesSchemaTests(unittest.TestCase):
         )
         self.assertValid(self.payload)
 
-    # S03
     def test_dot_notation_parameters_pass(self):
         self.payload["commands"].append(
             {
@@ -179,7 +178,6 @@ class CapabilitiesSchemaTests(unittest.TestCase):
                 payload["commands"][1]["parameters"][0]["name"] = name
                 self.assertInvalid(payload)
 
-    # S04
     def test_display_name_is_required(self):
         paths = {
             "parameter": lambda p: p["commands"][1]["parameters"][0],
@@ -193,7 +191,6 @@ class CapabilitiesSchemaTests(unittest.TestCase):
                 del locate(payload)["display_name"]
                 self.assertInvalid(payload)
 
-    # S05
     def test_layout_panels_pass(self):
         self.payload["ui_hints"]["layout"] = [
             {"type": "sensor_panel", "sensor_id": "cpu_temp"},
@@ -217,7 +214,6 @@ class CapabilitiesSchemaTests(unittest.TestCase):
         self.payload["ui_hints"]["layout"][0]["primary_meassure"] = "temperature_c"
         self.assertInvalid(self.payload)
 
-    # S06
     def test_confirm_must_be_boolean(self):
         command = self._command("clear_display")
         command["confirm"] = True
@@ -232,7 +228,7 @@ class CapabilitiesSchemaTests(unittest.TestCase):
         self.assertInvalid(self.payload)
 
 
-class ExampleCapabilitiesTests(unittest.TestCase):
+class ExampleCapabilitiesTests(_SchemaAssertions, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.validator = _load_validator()
@@ -247,7 +243,7 @@ class ExampleCapabilitiesTests(unittest.TestCase):
                 specs = _example_capabilities(example_dir)
                 self.assertEqual(len(specs), 1, "expected exactly one CAPABILITIES dict")
                 self.assertIsInstance(specs[0], dict)
-                self.assertEqual(_errors(self.validator, _published_payload(specs[0])), [])
+                self.assertValid(_published_payload(specs[0]))
 
     def test_example_with_unknown_parameter_type_fails(self):
         for example_dir in _publishing_example_dirs():
@@ -255,7 +251,7 @@ class ExampleCapabilitiesTests(unittest.TestCase):
                 payload = _published_payload(_example_capabilities(example_dir)[0])
                 command = next(c for c in payload["commands"] if c.get("parameters"))
                 command["parameters"][0]["type"] = "color"
-                self.assertNotEqual(_errors(self.validator, payload), [])
+                self.assertInvalid(payload)
 
 
 if __name__ == "__main__":
