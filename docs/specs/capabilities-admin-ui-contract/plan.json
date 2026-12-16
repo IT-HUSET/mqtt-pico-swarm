@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "2",
+  "prd": null,
+  "overview": {
+    "summary": "Pin down the capabilities contract a generic admin UI reads (ui_hints layout, parameter types, nested params, command payload, retained state) and validate the examples against a JSON Schema."
+  },
+  "stories": [
+    {
+      "id": "S01",
+      "name": "Capabilities admin UI contract",
+      "dependsOn": [],
+      "status": "done",
+      "fis": "s01-capabilities-admin-ui-contract.md",
+      "completedTaskIds": [
+        "TI01",
+        "TI02",
+        "TI03",
+        "TI04",
+        "TI05",
+        "TI06",
+        "TI07"
+      ],
+      "scope": "Extend PROTOCOL.md §8 (layout and fallback, closed parameter types, dot-notation nesting, required display_name, confirm), fix the command payload docs, specify a retained state message, add docs/schema/capabilities.schema.json and a test validating every example.",
+      "sourceRefs": [
+        "https://github.com/IT-HUSET/mqtt-pico-swarm/issues/5"
+      ],
+      "verified": {
+        "at": "2026-12-16T14:06Z",
+        "summary": "test -z \"$(git diff --name-only 62302b8 -- src examples .github)\" && python -m unittest discover -> exit=0, Ran 71 tests, OK"
+      }
+    }
+  ]
+}

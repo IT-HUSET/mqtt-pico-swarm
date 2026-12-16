@@ -367,7 +367,7 @@ mosquitto_pub \
   -u pico-swarm \
   -P pico-password \
   -t "hub/devices/pico-lab-001/commands/light" \
-  -m '{"commandId":"cmd-1","action":"toggle"}' \
+  -m '{"command_id":"cmd-1","type":"light","action":"toggle"}' \
   -q 1
 ```
 
@@ -492,7 +492,7 @@ This section condenses the most relevant API calls so you can code without readi
 | `disconnect()` | Gracefully closes the MQTT connection and marks the device offline. | Publishes a last-will status if configured. |
 | `publish_sensor_data(payload, qos=None)` | Publishes structured telemetry data to the hub. | Accepts `dict` payloads; serialisation handled internally. |
 | `publish_event(event_type, message, severity="info")` | Emits event messages for diagnostics or alerts. | Use for non-telemetry, human-readable notifications. |
-| `acknowledge_command(command_id, status, message="", result=None)` | Sends command acknowledgements with result metadata. | Must be called if the command included a `commandId`. |
+| `acknowledge_command(command_id, status, message="", result=None)` | Sends command acknowledgements with result metadata. | Must be called if the command included a `command_id` (or the accepted `commandId`). |
 | `process_incoming_commands(timeout_ms=0)` | Polls the MQTT connection for incoming messages and dispatches commands. | Call this frequently inside your main loop. |
 | `toggle_led()` / `set_led(state)` / `led_state` | Helper methods added in the example application for LED control. | Provided for convenience; feel free to replace with your own hardware abstraction. |
 | `send_heartbeat(now=None)` | Forces an immediate heartbeat publish. | Useful for diagnostics or when implementing manual watchdogs. |
