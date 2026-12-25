@@ -4,7 +4,7 @@ MicroPython client library for MQTT devices, on Raspberry Pi Pico W and ESP32.
 
 ## Where to look
 
-- `CHANGELOG.md` – what has changed. `[Unreleased]` is on `main` but not in the published package, and `__version__` does not tell the two apart.
+- `CHANGELOG.md` – what has changed. `[Unreleased]` is on `main` but not in the published package, and a `-SNAPSHOT` version does not say which of those changes a board has.
 - `docs/API.md` – the public API.
 - `docs/PROTOCOL.md` – topics, payloads and the capabilities contract; `docs/schema/capabilities.schema.json` is its machine-readable form.
 - `README.md`, "Supported boards" – what differs on ESP32.
