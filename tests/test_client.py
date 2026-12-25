@@ -23,6 +23,31 @@ class FakeTime:
         self._now += seconds
 
 
+class FakeBoardTime(FakeTime):
+    """A board's time module: a settable clock beside a tick counter that wraps."""
+
+    TICKS_PERIOD = 2 ** 30
+
+    def __init__(self):
+        super().__init__()
+        self._now = 2000000
+        self._ticks = self.TICKS_PERIOD - 7000  # wraps after 7 s
+
+    def sleep(self, seconds):
+        self._now += seconds
+        self._ticks = (self._ticks + int(seconds * 1000)) % self.TICKS_PERIOD
+
+    def ticks_ms(self):
+        return self._ticks
+
+    def ticks_diff(self, end, start):
+        half = self.TICKS_PERIOD // 2
+        return (end - start + half) % self.TICKS_PERIOD - half
+
+    def set_clock(self, seconds):
+        self._now = seconds
+
+
 class FakeAdapter:
     def __init__(self):
         self.connected = False
@@ -384,6 +409,43 @@ class PicoSwarmClientTests(unittest.TestCase):
         self.assertEqual(topic, constants.heartbeat_topic("pico-001"))
         self.assertEqual(data["uptime_seconds"], 10)
         self.assertEqual(qos, constants.QOS_HEARTBEAT)
+
+    def _heartbeat_uptimes(self, clock_jump):
+        """Run start() for 20 s with a 5 s interval, moving the clock after 7 s; return uptimes sent."""
+        clock = FakeBoardTime()
+        client = PicoSwarmClient(str(self.config_path), mqtt_adapter=self.adapter, time_module=clock)
+        rounds = [0]
+
+        def check_message():
+            rounds[0] += 1
+            if rounds[0] == 70:
+                clock.set_clock(clock.time() + clock_jump)
+            if rounds[0] == 201:
+                client._running = False
+
+        self.adapter.check_message = check_message
+        client.connect()
+        client.start()
+        topic = constants.heartbeat_topic("pico-001")
+        return [json.loads(m[1])["uptime_seconds"] for m in self.adapter.published_messages if m[0] == topic]
+
+    def test_heartbeats_and_uptime_ignore_clock_changes(self):
+        # Time sync and NTP set the clock while the device runs. A hub that gets no heartbeat
+        # takes the device for dead (#18).
+        for jump in (0, -15 * 86400, 800000000):
+            with self.subTest(jump=jump):
+                self.adapter.published_messages.clear()
+                self.assertEqual(self._heartbeat_uptimes(jump), [0, 5, 10, 15, 20])
+
+    def test_uptime_restarts_at_connect(self):
+        self.client.connect()
+        self.clock.sleep(10)
+        self.client.disconnect()
+        self.client.connect()
+        self.clock.sleep(3)
+        self.client.send_heartbeat()
+
+        self.assertEqual(json.loads(self.adapter.published_messages[-1][1])["uptime_seconds"], 3)
 
     def test_publish_requires_connection(self):
         with self.assertRaises(ConnectionError):

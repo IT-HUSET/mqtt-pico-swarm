@@ -39,6 +39,8 @@ class PicoSwarmClient:
 
         self._debug = debug
         self._time = time_module or time
+        # An application's own time module may lack ticks; CPython has none at all.
+        self._tick_source = next((m for m in (self._time, time) if hasattr(m, "ticks_ms")), None)
         self._adapter = mqtt_adapter or MQTTAdapter()
 
         self._command_handler = CommandHandler()
@@ -46,7 +48,9 @@ class PicoSwarmClient:
         self._message_builder = None
 
         self._connected = False
-        self._connected_since = None
+        # Time since connect(), summed from ticks: the clock can be set while the device runs.
+        self._uptime_ms = 0
+        self._last_ticks = None
         self._running = False
         self._error_count = 0
 
@@ -72,7 +76,8 @@ class PicoSwarmClient:
             raise
 
         self._connected = True
-        self._connected_since = self._time.time()
+        self._uptime_ms = 0
+        self._last_ticks = self._ticks_ms()
         self._publish_status_online()
         log(self._debug, "Client connected")
         return True
@@ -100,8 +105,8 @@ class PicoSwarmClient:
         if not self._connected:
             raise RuntimeError("connect() must be called before start()")
 
-        heartbeat_interval = self._config.get("heartbeat_interval", 60)
-        last_heartbeat = 0
+        heartbeat_interval_ms = self._config.get("heartbeat_interval", 60) * 1000
+        last_heartbeat = None
         self._running = True
 
         while self._running:
@@ -112,10 +117,10 @@ class PicoSwarmClient:
                 # Backoff handled by connection manager; continue looping.
                 continue
 
-            now = self._time.time()
-            if now - last_heartbeat >= heartbeat_interval:
-                self._send_heartbeat(now)
-                last_heartbeat = now
+            uptime = self._update_uptime()
+            if last_heartbeat is None or uptime - last_heartbeat >= heartbeat_interval_ms:
+                self._send_heartbeat()
+                last_heartbeat = uptime
 
             sleep = getattr(self._time, "sleep", None)
             if sleep:
@@ -162,9 +167,12 @@ class PicoSwarmClient:
         return True
 
     def send_heartbeat(self, now=None):
-        """Publish a heartbeat immediately. Requires active MQTT connection."""
+        """Publish a heartbeat immediately. Requires active MQTT connection.
+
+        ``now`` is unused and only kept for callers that pass it.
+        """
         self._ensure_connected()
-        self._send_heartbeat(now)
+        self._send_heartbeat()
         return True
 
     def on_command(self, command_type, callback=None):
@@ -248,12 +256,26 @@ class PicoSwarmClient:
         message = self._message_builder.status_offline()
         self._connection_manager.publish(message)
 
-    def _send_heartbeat(self, now=None):
-        now = now or self._time.time()
-        uptime_seconds = 0
-        if self._connected_since is not None:
-            uptime_seconds = int(now - self._connected_since)
+    def _ticks_ms(self):
+        if self._tick_source is None:
+            return int(self._time.time() * 1000)
+        return self._tick_source.ticks_ms()
 
+    def _ticks_diff(self, end, start):
+        if self._tick_source is None:
+            return end - start
+        return self._tick_source.ticks_diff(end, start)
+
+    def _update_uptime(self):
+        """Add the time since the last call; must run before the tick counter wraps (days)."""
+        ticks = self._ticks_ms()
+        if self._last_ticks is not None:
+            self._uptime_ms += self._ticks_diff(ticks, self._last_ticks)
+        self._last_ticks = ticks
+        return self._uptime_ms
+
+    def _send_heartbeat(self):
+        uptime_seconds = self._update_uptime() // 1000
         memory_free = self._memory_free()
         heartbeat = self._message_builder.heartbeat(
             uptime_seconds=uptime_seconds,

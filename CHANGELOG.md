@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Heartbeats and `uptime_seconds` are no longer affected when the clock is set while the device runs. Before, heartbeats stopped if it was set back, and the uptime jumped if it was set forward (#18). `send_heartbeat(now=...)` ignores `now`.
+
 ## [1.2.1] - 2026-12-25
 
 <!-- markdownlint-disable-next-line MD024 -->
