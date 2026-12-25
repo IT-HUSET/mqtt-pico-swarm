@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - JSON Schema for the capabilities payload (`docs/schema/capabilities.schema.json`) and a test that validates every example's published capabilities against it; `jsonschema` is installed on CPython through `requirements.txt`.
 - PROTOCOL.md §8: `ui_hints.layout` panels and their fallback, closed parameter types (incl. `number`, `rgb`), dot-notation nested parameters, required `display_name`, and `confirm`.
 - PROTOCOL.md §9: retained State Message (specification only; library support is phase 4).
+- README: supported boards, including ESP32 and the import path it needs, and how to install unreleased changes. `AGENTS.md` guides coding agents.
 
 <!-- markdownlint-disable-next-line MD024 -->
 ### Changed

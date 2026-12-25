@@ -1,14 +1,16 @@
 # MQTT Pico Swarm
 
-> Lightweight MQTT orchestration for Raspberry Pi Pico W devices running MicroPython.
+> Lightweight MQTT orchestration for Raspberry Pi Pico W and ESP32 devices running MicroPython.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MicroPython](https://img.shields.io/badge/MicroPython-1.20+-blue.svg)](https://micropython.org/)
-[![Platform](https://img.shields.io/badge/Platform-Pico%20W-red.svg)](https://www.raspberrypi.com/products/raspberry-pi-pico/)
+[![Platform](https://img.shields.io/badge/Platform-Pico%20W%20%7C%20ESP32-red.svg)](#supported-boards)
+
+**Using the library in another project?** Read [CHANGELOG.md](CHANGELOG.md) first: `[Unreleased]` lists what is on `main` but not in the published package.
 
 ## Overview
 
-**MQTT Pico Swarm** provides the client-side building blocks for Pico W nodes that talk to an MQTT hub. The library focuses on MQTT only—WiFi handling lives in your own bootstrap code—so you can reuse the same components on the hub, in simulations, and during desktop testing.
+**MQTT Pico Swarm** provides the client-side building blocks for Pico W and ESP32 nodes that talk to an MQTT hub. The library focuses on MQTT only—WiFi handling lives in your own bootstrap code—so you can reuse the same components on the hub, in simulations, and during desktop testing.
 
 ```mermaid
 graph LR
@@ -35,7 +37,7 @@ Key goals:
 
 - Keep the public API tiny and predictable.
 - Stay below a 25 KB runtime footprint on MicroPython.
-- Use `umqtt.robust2` as the single MQTT dependency.
+- Use `umqtt.simple2` as the single MQTT dependency.
 - Offer parity between MicroPython and desktop (CPython) test environments.
 
 ## Highlights
@@ -53,11 +55,29 @@ Key goals:
 | --- | --- |
 | `client.py` | High-level `PicoSwarmClient` orchestrating config, MQTT, messages, and command callbacks. |
 | `connection.py` | Reconnection strategy, last-will configuration, and message pump utilities. |
-| `mqtt.py` | Thin wrapper around `umqtt.robust2.MQTTClient` with consistent error surfaces. |
+| `mqtt.py` | Thin wrapper around `umqtt.simple2.MQTTClient` with consistent error surfaces. |
 | `messages.py` | Payload builders for status, data, events, command acknowledgements, and heartbeats. |
 | `commands.py` | Registration/dispatch of command callbacks with wildcard support. |
 | `config.py` | JSON config loading, validation, and persistence with safe defaults. |
 | `constants.py`, `errors.py`, `utils.py` | Protocol constants, exception hierarchy, and MicroPython-friendly helpers. |
+
+## Supported boards
+
+| Board | Status |
+| --- | --- |
+| Raspberry Pi Pico W | The original target; all examples are written for it. Not yet run with the changes under `[Unreleased]` in the changelog. |
+| ESP32-S3 | Tested with MicroPython 1.28: connect, reconnect, built-in and custom commands. The examples use Pico W pins and sensors and need adapting. |
+
+### ESP32: put `/lib` first on the import path
+
+The ESP32 firmware has a built-in `umqtt` package without `simple2`. It hides the one in `/lib/umqtt`, so `connect()` fails with "Failed to create MQTT client". Start `main.py` with this, before importing `mqtt_pico_swarm`:
+
+```python
+import sys
+
+sys.path.remove("/lib")
+sys.path.insert(0, "/lib")
+```
 
 ## Getting started
 
@@ -114,7 +134,13 @@ graph TD
    ```
 
    All modules are placed under `/lib/mqtt_pico_swarm` automatically and are replaced on upgrades.
-3. (Optional) Install the demo and `umqtt.robust2` with the helper script:
+
+   This installs the last published build. To get the changes under `[Unreleased]` in the [changelog](CHANGELOG.md), copy the library from a clone of `main` instead:
+
+   ```bash
+   mpremote fs cp -r src/mqtt_pico_swarm :/lib/
+   ```
+3. (Optional) Install the demo and `umqtt.simple2` with the helper script:
 
    ```bash
    python scripts/deploy_demo.py --port auto --install-umqtt --skip-library
@@ -316,7 +342,10 @@ Example configuration:
 
 ## Documentation & support
 
-- Protocol and architecture notes live in [docs/](docs/).
+- [CHANGELOG.md](CHANGELOG.md) – what has changed, including unreleased changes.
+- [docs/API.md](docs/API.md) – the public API.
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) – topics, payloads and the capabilities contract, with its own version history.
+- Other notes live in [docs/](docs/).
 - Raise questions or issues via the issue tracker of your upstream repository.
 
 ## License
