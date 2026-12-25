@@ -22,6 +22,7 @@ class ConnectionManager:
         debug=False,
         broadcast_topics=None,
         broadcast_handler=None,
+        on_reconnect=None,
     ):
         self._adapter = adapter
         self._command_handler = command_handler
@@ -34,9 +35,10 @@ class ConnectionManager:
         self._last_will = None
         self._broadcast_topics = broadcast_topics or []
         self._broadcast_handler = broadcast_handler
+        self._on_reconnect = on_reconnect
 
     def configure_last_will(self, last_will):
-        """Store last will payload to apply on connect."""
+        """Store the last will to apply on connect: a message, or a function that builds one."""
         self._last_will = last_will
 
     def connect(self):
@@ -71,12 +73,13 @@ class ConnectionManager:
     def _connect_once(self):
         cfg = self._mqtt_config
         last_will = None
-        if self._last_will:
+        will = self._last_will() if callable(self._last_will) else self._last_will
+        if will:
             last_will = {
-                "topic": self._last_will["topic"],
-                "payload": self._last_will["payload"],
-                "retain": self._last_will.get("retain", False),
-                "qos": self._last_will.get("qos", 0),
+                "topic": will["topic"],
+                "payload": will["payload"],
+                "retain": will.get("retain", False),
+                "qos": will.get("qos", 0),
             }
 
         self._adapter.set_callback(self._handle_message)
@@ -97,6 +100,8 @@ class ConnectionManager:
         if not self._adapter.is_connected():
             log(self._debug, "MQTT connection lost, reconnecting")
             self.connect()
+            if self._on_reconnect:
+                self._on_reconnect()
 
     def disconnect(self):
         if not self._adapter.is_connected():

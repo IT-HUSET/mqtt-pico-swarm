@@ -224,11 +224,13 @@ class PicoSwarmClient:
             debug=self._debug,
             broadcast_topics=broadcast_topics,
             broadcast_handler=self._handle_broadcast,
+            # The broker publishes the lost connection's retained "offline" will, so a reconnect
+            # must say "online" again (kumlien/led-hack#49).
+            on_reconnect=self._publish_status_online,
         )
 
-        # Configure MQTT Last Will (offline status message).
-        last_will = self._message_builder.status_offline()
-        self._connection_manager.configure_last_will(last_will)
+        # Last Will (offline status), built at each connect so its timestamp is that connection's.
+        self._connection_manager.configure_last_will(self._message_builder.status_offline)
 
     def _ensure_connected(self):
         if not self._connected:

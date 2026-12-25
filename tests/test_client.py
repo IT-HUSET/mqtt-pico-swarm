@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mqtt_pico_swarm import constants
 from mqtt_pico_swarm.client import PicoSwarmClient
@@ -245,6 +246,35 @@ class PicoSwarmClientTests(unittest.TestCase):
         self.assertEqual(data["status"], "offline")
         self.assertTrue(retain)
         self.assertFalse(self.adapter.connected)
+
+    def test_reconnect_republishes_online_status(self):
+        # The broker publishes the lost connection's retained "offline" will, so without a new
+        # "online" the device looks offline until its next restart (kumlien/led-hack#49).
+        self.client.connect()
+        self.adapter.connected = False  # the broker dropped the connection
+        self.adapter.published_messages.clear()
+
+        with patch("mqtt_pico_swarm.connection.is_network_available", return_value=True):
+            self.client._connection_manager.ensure_connected()
+
+        topic, payload, _, retain = self.adapter.published_messages[-1]
+        self.assertEqual(topic, constants.status_topic("pico-001"))
+        self.assertEqual(json.loads(payload)["status"], "online")
+        self.assertTrue(retain)
+
+    def test_reconnect_sends_last_will_with_reconnect_time(self):
+        # The will's timestamp should say when that connection started, not the first one.
+        with patch("mqtt_pico_swarm.messages.current_timestamp", return_value="2026-12-25T13:27:50Z"):
+            self.client.connect()
+        self.adapter.connected = False
+
+        with patch("mqtt_pico_swarm.messages.current_timestamp", return_value="2026-12-25T13:40:00Z"), \
+                patch("mqtt_pico_swarm.connection.is_network_available", return_value=True):
+            self.client._connection_manager.ensure_connected()
+
+        _, will_payload, will_retain, _ = self.adapter.last_will
+        self.assertEqual(json.loads(will_payload)["timestamp"], "2026-12-25T13:40:00Z")
+        self.assertTrue(will_retain)
 
     def test_get_config_returns_loaded_config(self):
         config = self.client.get_config()
