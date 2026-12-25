@@ -4,6 +4,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- A reconnect inside the client republishes the retained `online` status. Before, the broker's `offline` last will for the lost connection stayed retained until the device restarted (kumlien/led-hack#49).
+- The last will is built at each connect, so its timestamp is that connection's and not the first one's.
+
 ## [1.1.0] - 2025-11-16
 
 ### Added
