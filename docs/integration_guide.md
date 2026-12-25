@@ -1,7 +1,6 @@
 # MQTT Pico Swarm Integration Guide
 
-**Version:** 1.0  
-**Last updated:** November 16, 2025
+**Last updated:** December 25, 2026
 
 Welcome to the official integration guide for the MQTT Pico Swarm library. This document is written for developers who want to bring Raspberry Pi Pico W devices online quickly, reliably, and in a way that scales from a single prototype to a managed swarm of devices. The guide assumes limited prior experience with MicroPython, MQTT, or embedded development and will walk you from environment setup to a fully integrated device that reports telemetry, handles commands, and acknowledges actions back to the hub.
 
@@ -65,8 +64,8 @@ This guide is intentionally comprehensive (≈2000–4000 words) to eliminate gu
 
 ✓ Flash MicroPython to the Pico W  
 ✓ Clone repository and install Python tools  
-✓ Edit `config.json` with WiFi + MQTT credentials  
-✓ Run `python scripts/deploy_demo.py --reset`  
+✓ Edit `config.json` with the MQTT settings and `main.py` with the WiFi credentials  
+✓ Run `python scripts/deploy_demo.py --install-umqtt --project internal-temp-sensor`  
 ✓ Send test command: `mosquitto_pub -t hub/devices/.../commands/light ...`  
 ✓ Time to working device: ~15 minutes
 
@@ -78,7 +77,7 @@ This guide is intentionally comprehensive (≈2000–4000 words) to eliminate gu
 | Command routing & acknowledgement helpers | Hardware-specific actuator control |
 | Telemetry publishing helpers | Business/domain logic (e.g., temperature thresholds) |
 | Status & heartbeat publishing | When to publish (timing, batching) |
-| WiFi credentials loading & retries | Error handling and fallback strategies |
+| Errors when WiFi or the broker is down | WiFi connection, and restarting it or the board |
 
 ## Already Have a Working Pico Project?
 
@@ -86,8 +85,8 @@ If you already have sensor or actuator code running on a Pico:
 
 1. Keep your existing modules untouched (e.g., `my_sensor.py`, `my_leds.py`).
 2. Create a new `main.py` that imports those modules.
-3. Instantiate `PicoSwarmClient` and call `connect()` once.
-4. Wrap your main loop with `publish_sensor_data()` and `process_incoming_commands()`.
+3. Connect WiFi, instantiate `PicoSwarmClient` and call `connect()` once.
+4. Add publishing, command handling and heartbeats to your main loop, see [Timed Telemetry Publishing](#timed-telemetry-publishing).
 5. (Optional) Register command handlers to expose remote control.
 
 Your application logic stays the same—you are only adding networking capabilities.
@@ -114,11 +113,11 @@ Install the Python dependencies and CLI tools used throughout this guide:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements.txt mpremote
 mpremote --help
 ```
 
-**Why:** The virtual environment isolates dependencies (notably `mpremote`, `pyserial`, and unit test tooling) so that system-wide packages do not interfere with Pico deployment scripts.
+**Why:** The virtual environment isolates dependencies (`mpremote` and the unit test tooling) so that system-wide packages do not interfere with Pico deployment scripts.
 
 ### Clone and Verify the Repository
 
@@ -126,7 +125,7 @@ mpremote --help
 git clone https://github.com/IT-HUSET/mqtt-pico-swarm.git
 cd mqtt-pico-swarm
 git status
-pytest
+python -m unittest discover
 ```
 
 **Why:** Running the tests before you start gives you a known-good baseline. If any test fails at this stage, resolve it before modifying the code so you do not chase false positives later.
@@ -140,19 +139,16 @@ pytest
    # Hold BOOTSEL while plugging in the Pico, copy the UF2 to the mounted drive.
    ```
 
-2. **Install the MQTT client dependency** on the board if you are not using the deployment script:
-
-   ```bash
-   mpremote connect auto mip install micropython-umqtt.simple2
-   ```
+2. **Install the MQTT client dependency** `umqtt.simple2`. The deployment script does it with `--install-umqtt`. To do it by hand, see [SETUP.md](SETUP.md#3-install-umqttsimple2-dependency); it is not in the `mip` index.
 
 3. **Validate the REPL**:
 
-   ```python
-   mpremote connect auto
+   ```text
+   mpremote connect auto repl
    >>> import network
-   >>> exit()
    ```
+
+   Leave the REPL with Ctrl+].
 
 **Why:** Confirming a clean firmware and `umqtt.simple2` installation removes a large class of runtime failures (missing modules, incompatible firmware).
 
@@ -186,7 +182,7 @@ The MQTT Pico Swarm stack is structured to separate concerns and keep device fir
 
 - **Application Code (examples or your own project):** Contains sensor logic, command handlers, and device-specific behaviour. Lives in `examples/` or your custom module.
 - **PicoSwarmClient:** High-level API encapsulating connection management, telemetry publishing, and command acknowledgement.
-- **CommandHandler:** Routes command payloads based on MQTT topics to the correct callback, including the new `light` command.
+- **CommandHandler:** Routes command payloads based on MQTT topics to the correct callback, including the `light` command.
 - **ConnectionManager:** Keeps the MQTT connection alive, handles reconnects, and forwards incoming messages.
 - **MQTTAdapter:** Thin wrapper around `umqtt.simple2`, normalising publish/subscribe behaviour and handling differences between MicroPython releases.
 - **MessageBuilder:** Generates protocol-compliant JSON payloads for status, telemetry, events, and command acknowledgements.
@@ -223,39 +219,37 @@ If you skipped the virtual environment earlier, set it up now. Running all scrip
 
 ```bash
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m unittest
+python -m pip install -r requirements.txt mpremote
+python -m unittest discover
 ```
 
-**Why:** The deployment scripts rely on packages such as `click` and `requests`. Running them with mismatched Python versions can lead to subtle encoding issues when copying files to the Pico filesystem.
+**Why:** The deployment script runs `mpremote`, which must be on the path.
 
 ### Configuring Secrets and WiFi Credentials
 
-The library expects WiFi and MQTT settings to be available at runtime. In the example application, they live in `examples/internal-temp-sensor/config.json`. Adjust the template to match your infrastructure:
+The library reads the MQTT settings from `config.json` and never handles WiFi. In the example application, the WiFi credentials are the constants `NETWORK_SSID` and `NETWORK_PASSWORD` in `examples/internal-temp-sensor/main.py`, and the MQTT settings live in `examples/internal-temp-sensor/config.json`:
 
 ```json
 {
-  "wifi": {
-    "ssid": "YourWifi",
-    "password": "super-secret-passphrase"
-  },
+  "device_id": "pico-lab-001",
+  "device_type": "temperature_sensor",
+  "firmware_version": "1.0.0",
+  "heartbeat_interval": 60,
   "mqtt": {
-    "host": "192.168.1.10",
+    "broker": "192.168.1.10",
     "port": 1883,
     "username": "pico-swarm",
     "password": "pico-password",
     "client_id": "pico-lab-001"
-  },
-  "device": {
-    "device_id": "pico-lab-001",
-    "location": "Lab Bench"
   }
 }
 ```
 
-Add the file to your `.gitignore` if you customise it with secrets you do not want committed.
+All fields are described in the [README](../README.md#configuration).
 
-**Why:** Keeping configuration out of code lets you deploy the same firmware binary to multiple devices with only configuration changes applied at deployment time.
+Both files are tracked by git, so do not commit them with your own secrets in them.
+
+**Why:** Keeping configuration out of code lets you deploy the same code to multiple devices with only configuration changes applied at deployment time.
 
 ### Broker Connectivity Checklist
 
@@ -279,10 +273,10 @@ This chapter walks through creating a configuration, deploying the example, send
 Copy the template and edit the values for your environment:
 
 ```bash
-cp examples/internal-temp-sensor/config.template.json examples/internal-temp-sensor/config.json
+cp examples/internal-temp-sensor/config.json.example examples/internal-temp-sensor/config.json
 ```
 
-Open `config.json` and modify the WiFi and MQTT credentials to match the ones verified earlier. Double-check the `device_id`; it is used in topic construction and must be unique per device.
+Open `config.json` and set the broker and MQTT credentials verified earlier, and set the WiFi credentials in `main.py`. Double-check the `device_id`; it is used in topic construction and must be unique per device.
 
 > **Device identity cheat sheet**
 >
@@ -294,72 +288,70 @@ Open `config.json` and modify the WiFi and MQTT credentials to match the ones ve
 
 ### Step 2: Inspect the Example Application
 
-Familiarise yourself with `examples/internal-temp-sensor/main.py`. The following excerpt highlights the sections you will touch during customisation:
+Familiarise yourself with `examples/internal-temp-sensor/main.py`. This shortened version shows its structure; the main loop is explained in [Timed Telemetry Publishing](#timed-telemetry-publishing):
 
 ```python
-"""Example application for MQTT Pico Swarm."""
-import time
-import machine
-
+from machine import Pin
 from mqtt_pico_swarm import PicoSwarmClient
 from mqtt_pico_swarm.constants import COMMAND_TYPE_LIGHT
 
-client = PicoSwarmClient.from_config_file("config.json")
+led = Pin("LED", Pin.OUT)
+
+connect_wifi(NETWORK_SSID, NETWORK_PASSWORD)  # defined in the example
+client = PicoSwarmClient(config_file="config.json", debug=True)
 
 @client.on_command(COMMAND_TYPE_LIGHT)
-def handle_light_command(command):
+def handle_light(command):
     """Respond to LED set/toggle actions from the hub."""
-    action = (command.get("action") or "set").lower()
-    state = (command.get("state") or "off").lower()
+    action = command.get("action") or "set"
+    state = command.get("state")
     if action == "toggle":
-        client.toggle_led()
-        client.acknowledge_command(command["command_id"], "success")
+        led.value(1 - led.value())
+    elif action == "set" and state in ("on", "off"):
+        led.value(1 if state == "on" else 0)
+    else:
+        client.acknowledge_command(command["command_id"], "failed", message="Unsupported action or state")
         return
-    if action == "set":
-        client.set_led(state == "on")
-        client.acknowledge_command(command["command_id"], "success")
-        return
-    client.acknowledge_command(command["command_id"], "failed", message="Unsupported action")
+    client.acknowledge_command(
+        command["command_id"],
+        "success",
+        result={"current_state": "on" if led.value() else "off"},
+    )
 
-while True:
-    temperature = client.read_internal_temperature_c()
-    client.publish_sensor_data({"temperature_c": temperature})
-    client.process_incoming_commands(timeout_ms=250)
-    time.sleep(5)
+client.connect()
 ```
 
 **Why:** Reading the example before making changes prevents accidental regressions. You should recognise the command handler registration, telemetry loop, and acknowledgement logic before implementing your own behaviour.
 
 ### Step 3: Deploy to the Pico W
 
-Use the helper script to upload the example application, dependencies, and configuration in one step:
+Use the helper script to upload the library, its MQTT dependency, the example application and its configuration in one step. It replaces `main.py` and `config.json` on the board:
 
 ```bash
 python scripts/deploy_demo.py \
   --port auto \
-  --project examples/internal-temp-sensor \
-  --config examples/internal-temp-sensor/config.json \
-  --reset
+  --install-umqtt \
+  --project internal-temp-sensor
 ```
 
 - `--port auto` asks `mpremote` to find the Pico.
-- `--project` selects the source directory to upload.
-- `--config` copies your customised configuration alongside the code.
-- `--reset` issues a soft reset after deployment so the code starts immediately.
+- `--install-umqtt` downloads and installs `umqtt.simple2`. It is only needed the first time.
+- `--project` is the name of a directory in `examples/`. Without it, the script shows a menu.
+- `--skip-config` leaves the board's `config.json` as it is.
 
-Monitor the terminal for `[Example]` log lines. A successful boot looks like:
+Then start the example and watch its output with `mpremote connect auto repl`, followed by Ctrl+D to restart the board. A successful boot includes lines like these, among others and with a timestamp first:
 
 ```text
-[Example] Connecting to WiFi...
-[Example] Connected to MQTT broker at 192.168.1.10:1883
-[Example] Published temperature reading: 23.4 °C
+[Example] WiFi ansluten, IP: 192.168.1.42
+[PicoSwarm] MQTT connected
+[Example] Mäter intern temperatur: 23.40 °C
 ```
 
 **Why:** Automating deployment ensures repeatability. Manual copying with `mpremote fs cp` is prone to missing files (e.g., forgetting the `lib/` folder) and increases onboarding time for new developers.
 
 ### Step 4: Exercise the LED Command
 
-With the device online, publish a light command from your workstation (replace the topic with your device ID):
+With the device online, start the `mosquitto_sub` command below in one terminal, and then publish a light command from another (replace the topic with your device ID):
 
 ```bash
 mosquitto_pub \
@@ -371,7 +363,7 @@ mosquitto_pub \
   -q 1
 ```
 
-Then observe the acknowledgement:
+The acknowledgement is not retained, so this must be running when it is sent:
 
 ```bash
 mosquitto_sub \
@@ -387,7 +379,10 @@ Expected payload:
 ```json
 {
   "command_id": "cmd-1",
+  "device_id": "pico-lab-001",
   "status": "success",
+  "timestamp": "2026-12-25T12:00:00Z",
+  "message": "LED uppdaterad",
   "result": {
     "current_state": "on"
   }
@@ -426,34 +421,58 @@ while True:
     time.sleep(5)
 ```
 
-**After integrating MQTT (core changes highlighted):**
+**After integrating MQTT:**
 
 ```python
 import time
 from my_sensor import read_temperature
 from my_leds import update_leds
-from mqtt_pico_swarm import PicoSwarmClient  # ✅ Added
+from my_wifi import connect_wifi  # your own code, see README.md
+from mqtt_pico_swarm import ConnectionError, PicoSwarmClient
 
-client = PicoSwarmClient.from_config_file("config.json")  # ✅ Added
-client.connect()  # ✅ Added once before the loop
+PUBLISH_INTERVAL_MS = 5 * 1000
 
-@client.on_command("light")  # ✅ Optional remote control hook
-def remote_led_control(cmd):
-    if cmd.get("action") == "set":
-        update_leds(manual_override=cmd.get("state") == "on")
-    client.acknowledge_command(cmd.get("command_id"), "success")
+connect_wifi()
+client = PicoSwarmClient(config_file="config.json")
+
+@client.on_command("light")  # optional remote control
+def remote_led_control(command):
+    update_leds(manual_override=command.get("state") == "on")
+    client.acknowledge_command(command["command_id"], "success")
+
+client.connect()
+connection = client._connection_manager  # internal, see Timed Telemetry Publishing
+heartbeat_interval_ms = client.get_config()["heartbeat_interval"] * 1000
+
+last_ticks = time.ticks_ms()
+since_publish_ms = PUBLISH_INTERVAL_MS
+since_heartbeat_ms = heartbeat_interval_ms
 
 while True:
-    temp = read_temperature()
-    update_leds(temp)
+    ticks = time.ticks_ms()
+    elapsed_ms = time.ticks_diff(ticks, last_ticks)
+    last_ticks = ticks
+    since_publish_ms += elapsed_ms
+    since_heartbeat_ms += elapsed_ms
 
-    client.publish_sensor_data({"temperature": temp})  # ✅ Added
-    client.process_incoming_commands(timeout_ms=100)  # ✅ Added
+    try:
+        connection.ensure_connected()
+        connection.process_incoming()
+        if since_publish_ms >= PUBLISH_INTERVAL_MS:
+            temp = read_temperature()
+            update_leds(temp)
+            client.publish_data("temperature", {"temperature": temp})
+            since_publish_ms = 0
+        if since_heartbeat_ms >= heartbeat_interval_ms:
+            client.send_heartbeat()
+            since_heartbeat_ms = 0
+    except ConnectionError as error:
+        print("MQTT:", error)  # the next round reconnects
 
-    time.sleep(5)
+    time.sleep(0.1)
 ```
 
-**Key insight:** Your sensor and LED code stays untouched. You only add MQTT-specific calls around it.
+**Key insight:** Your sensor and LED modules stay untouched. The long `sleep(5)` is replaced by a timer, because commands are only handled once per round.
 
 #### 5.3 Add Remote Control (Optional)
 
@@ -467,7 +486,7 @@ while True:
 | --- | --- | --- |
 | Sensor logic | `read_temperature()` | Same function call |
 | Actuator logic | `update_leds(temp)` | Same function call |
-| Networking | `print()` only | `client.publish_sensor_data()` |
+| Networking | `print()` only | `client.publish_data()` |
 | Remote control | Not available | Optional command handler |
 | Error reporting | Serial console | Structured acknowledgements |
 
@@ -485,37 +504,38 @@ This section condenses the most relevant API calls so you can code without readi
 
 ### High-Level Client API
 
+[API.md](API.md) describes each method in full.
+
 | Method | Description | Notes |
 | --- | --- | --- |
-| `PicoSwarmClient.from_config_file(path)` | Factory method that loads configuration, initialises MQTT components, and returns a ready-to-use client. | Use this in `main.py` to keep configuration data separate from code. |
-| `connect()` | Establishes WiFi and MQTT connections, publishes the "online" status, and starts the heartbeat timer. | Idempotent; safe to call multiple times. Raises `ConnectionError` on failure. |
-| `disconnect()` | Gracefully closes the MQTT connection and marks the device offline. | Publishes a last-will status if configured. |
-| `publish_sensor_data(payload, qos=None)` | Publishes structured telemetry data to the hub. | Accepts `dict` payloads; serialisation handled internally. |
-| `publish_event(event_type, message, severity="info")` | Emits event messages for diagnostics or alerts. | Use for non-telemetry, human-readable notifications. |
-| `acknowledge_command(command_id, status, message="", result=None)` | Sends command acknowledgements with result metadata. | Must be called if the command included a `command_id` (or the accepted `commandId`). |
-| `process_incoming_commands(timeout_ms=0)` | Polls the MQTT connection for incoming messages and dispatches commands. | Call this frequently inside your main loop. |
-| `toggle_led()` / `set_led(state)` / `led_state` | Helper methods added in the example application for LED control. | Provided for convenience; feel free to replace with your own hardware abstraction. |
-| `send_heartbeat(now=None)` | Forces an immediate heartbeat publish. | Useful for diagnostics or when implementing manual watchdogs. |
+| `PicoSwarmClient(config_file="config.json", debug=False)` | Creates a client. | The file is read by `connect()`. |
+| `connect()` | Connects to the broker, subscribes to commands and publishes the `online` status. | WiFi must be up. Raises `NetworkUnavailableError` or `ConnectionError` on failure. Does nothing if already connected. |
+| `start()` | Handles commands and sends heartbeats until `stop()` is called. | Blocks. Use it when the device has nothing else to do. |
+| `stop()` / `disconnect()` | Publishes the `offline` status and closes the MQTT connection. `stop()` also ends `start()`. | WiFi stays up. |
+| `publish_data(sensor_type, data, unit=None)` | Publishes sensor data. | `data` is a `dict`; serialisation handled internally. |
+| `publish_event(event_type, event_code, message, severity="info")` | Emits event messages for diagnostics or alerts. | Use for non-telemetry, human-readable notifications. |
+| `publish_log(level, logger, message, context=None)` | Publishes a log message. | |
+| `publish_capabilities(capabilities)` | Describes the device's sensors and commands to the hub. | See [PROTOCOL.md](PROTOCOL.md). |
+| `acknowledge_command(command_id, status, message="", result="")` | Sends command acknowledgements with result metadata. | Must be called if the command included a `command_id` (or the accepted `commandId`). |
+| `send_heartbeat()` | Publishes a heartbeat now. | Needed only in your own main loop; `start()` does it by itself. |
+| `update_config(updates)` | Changes and saves the configuration. | Only while disconnected. |
 
 ### Command Handling
 
 | API | Usage |
 | --- | --- |
-| `@client.on_command(command_type)` | Decorator to register callbacks for specific command types (e.g., `COMMAND_TYPE_LIGHT`). |
-| `client.on_any_command(callback)` | Catch-all handler for commands without a dedicated callback. Useful for logging or metrics. |
-| Callback signature | `def handler(payload: dict) -> bool` returning `True` if handled. |
-| Error propagation | Unhandled exceptions inside callbacks are caught and reported via acknowledgement with status `failed`. |
+| `@client.on_command(command_type)` | Decorator to register a callback for one command type, such as `COMMAND_TYPE_LIGHT` or a type of your own. There is no catch-all callback. |
+| Callback signature | `def handler(command)`, where `command` is the parsed JSON. The return value is ignored. |
+| Error propagation | An error raised in a callback is counted in the heartbeat's `error_count`. The hub gets no acknowledgement, so catch errors and send `failed` yourself. |
 
 ### Message Building
 
-`MessageBuilder` is used internally, but understanding its outputs helps when inspecting MQTT payloads:
+`MessageBuilder` is used internally, but understanding its outputs helps when inspecting MQTT payloads. Every payload has `device_id` and an ISO 8601 `timestamp`:
 
-- `status(online: bool)` → `{ "status": "online" | "offline", "ts": <epoch_ms> }`
+- `status_online()` / `status_offline()` → `{ "status": "online" | "offline", ... }`
 - `heartbeat(uptime_seconds, memory_free, error_count)` → Keep-alive message consumed by the hub.
-- `sensor(device_id, payload)` → Wraps sensor data with metadata (device ID, timestamp).
+- `sensor_data(sensor_type, data, unit)` → Sent by `publish_data`.
 - `command_ack(command_id, status, message, result)` → Sent by `acknowledge_command`.
-
-**Why it matters:** If you implement custom publishers (e.g., for batch uploads), reuse `MessageBuilder` so your messages stay protocol-compliant.
 
 ### Command ID Format
 
@@ -534,7 +554,7 @@ Key constants exported from `mqtt_pico_swarm.constants`:
 | --- | --- | --- |
 | `COMMAND_TYPE_LIGHT` | `"light"` | MQTT topic suffix for light commands. |
 | `COMMAND_TYPE_ACTION` | `"action"` | Generic device action commands. |
-| `QOS_COMMAND_LIGHT` | `1` | QoS requirement for `light` command subscription. |
+| `QOS_COMMAND_LIGHT` | `1` | QoS the hub should publish `light` commands with. The library itself subscribes to commands with QoS 0, so they are delivered at most once. |
 | `device_command_topic(device_id, command_type)` | | Helper to compute `hub/devices/{device_id}/commands/{type}`. |
 | `device_ack_topic(device_id)` | | Helper for `hub/devices/{device_id}/commands/ack`. |
 
@@ -546,30 +566,54 @@ Key constants exported from `mqtt_pico_swarm.constants`:
 
 ### Timed Telemetry Publishing
 
-This pattern uses a non-blocking loop with periodic telemetry and command polling. It is suitable for most sensor devices:
+If the device only answers commands, call `client.start()` after `connect()`; it also sends the heartbeats. To send readings at an interval, write your own main loop:
 
 ```python
 import time
-from mqtt_pico_swarm import PicoSwarmClient
+from mqtt_pico_swarm import ConnectionError, PicoSwarmClient
 
-PUBLISH_INTERVAL = 10
-client = PicoSwarmClient.from_config_file("config.json")
+from my_sensor import read_temperature
+from my_wifi import connect_wifi  # your own code, see README.md
+
+PUBLISH_INTERVAL_MS = 10 * 1000
+
+connect_wifi()
+client = PicoSwarmClient(config_file="config.json")
 client.connect()
-last_publish = 0
+connection = client._connection_manager
+heartbeat_interval_ms = client.get_config()["heartbeat_interval"] * 1000
+
+last_ticks = time.ticks_ms()
+since_publish_ms = PUBLISH_INTERVAL_MS  # publish in the first round
+since_heartbeat_ms = heartbeat_interval_ms
 
 while True:
-    now = time.time()
-    if now - last_publish >= PUBLISH_INTERVAL:
-        sensor_payload = {
-            "temperature_c": client.read_internal_temperature_c(),
-            "uptime_seconds": int(now - client.connected_since),
-        }
-        client.publish_sensor_data(sensor_payload)
-        last_publish = now
-    client.process_incoming_commands(timeout_ms=100)
+    ticks = time.ticks_ms()
+    elapsed_ms = time.ticks_diff(ticks, last_ticks)
+    last_ticks = ticks
+    since_publish_ms += elapsed_ms
+    since_heartbeat_ms += elapsed_ms
+
+    try:
+        connection.ensure_connected()
+        connection.process_incoming()
+        if since_publish_ms >= PUBLISH_INTERVAL_MS:
+            client.publish_data("temperature", {"temperature_c": read_temperature()})
+            since_publish_ms = 0
+        if since_heartbeat_ms >= heartbeat_interval_ms:
+            client.send_heartbeat()
+            since_heartbeat_ms = 0
+    except ConnectionError as error:
+        print("MQTT:", error)  # the next round reconnects
+
+    time.sleep(0.1)
 ```
 
-**Why:** Separating the telemetry timer from command processing prevents the device from becoming unresponsive when no sensor update is due. It also allows you to tighten the command polling interval without flooding the broker with telemetry.
+- **`_connection_manager` is internal** and may change between versions. The library has no public method for handling commands without blocking, so the examples use it too.
+- **Measure with ticks, not `time.time()`.** Time sync can set the clock while the loop runs, and the interval would be wrong.
+- **`NetworkUnavailableError` ends the loop** when WiFi is down. Catch it to restart WiFi or the board.
+
+**Why:** Separating the telemetry timer from command processing prevents the device from becoming unresponsive when no sensor update is due.
 
 ### Command Acknowledgement Workflow
 
@@ -591,7 +635,7 @@ def handle_action(payload):
                 message=str(error),
                 result={"retryable": False},
             )
-        return False
+        return
 
     if command_id:
         client.acknowledge_command(
@@ -599,7 +643,6 @@ def handle_action(payload):
             "success",
             result={"performed": True},
         )
-    return True
 ```
 
 **Why:** Providing structured failure metadata allows the hub to decide whether to retry automatically or alert an operator.
@@ -617,12 +660,16 @@ When commands include fields the device cannot honour (e.g., `brightness` for a 
 **With Graceful Degradation:**
 
 - Hub sends: `{ "action": "set", "state": "on", "brightness": 50 }`
-- Device: Turns on LED, acknowledges with `{ "current_state": "on", "brightness_support": "false" }`
+- Device: Turns on LED, acknowledges with `{ "current_state": "on", "brightness_support": false }`
 - Result: Hub updates UI accurately and can hide brightness controls ✓
 
 Implementation example:
 
 ```python
+from machine import Pin
+from mqtt_pico_swarm.constants import COMMAND_TYPE_LIGHT
+
+led = Pin("LED", Pin.OUT)
 SUPPORTED_ACTIONS = {"set", "toggle"}
 SUPPORTED_STATES = {"on", "off"}
 
@@ -635,38 +682,28 @@ def handle_light(payload):
 
     if action not in SUPPORTED_ACTIONS:
         client.acknowledge_command(command_id, "failed", message="Unsupported action")
-        return False
+        return
 
     if action == "set" and state not in SUPPORTED_STATES:
         client.acknowledge_command(command_id, "failed", message="Unsupported state")
-        return False
+        return
 
-    client.set_led(state == "on" if action == "set" else not client.led_state)
+    turn_on = state == "on" if action == "set" else not led.value()
+    led.value(1 if turn_on else 0)
 
-    result = {"current_state": "on" if client.led_state else "off"}
+    result = {"current_state": "on" if turn_on else "off"}
     if brightness is not None:
         result["brightness_support"] = False
     client.acknowledge_command(command_id, "success", result=result)
-    return True
 ```
 
 **Why:** Explicit communication of unsupported parameters keeps the hub team aligned with device capabilities.
 
 ### Broadcast Handling and Time Sync
 
-The library supports broadcast messages (e.g., time synchronisation) published on `hub/broadcast`. Use the wildcard handler when you need global behaviour changes:
+The client subscribes to `hub/broadcast/time-sync` and sets the board's clock when a message arrives. Your application does not need any code for it. The payload is described in [PROTOCOL.md](PROTOCOL.md#time-synchronisation).
 
-```python
-@client.on_broadcast
-def handle_broadcast(topic, payload):
-    message_type = payload.get("type")
-    if message_type == "time-sync":
-        client.update_rtc(payload["epoch_ms"])  # device-specific helper
-    elif message_type == "log-level":
-        client.set_log_level(payload.get("level", "info"))
-```
-
-**Why:** Broadcast messages let you change behaviour across the fleet without redeploying code. Handling them cleanly avoids duplicating logic in each device-specific command handler.
+The library does not subscribe to the other broadcast topics, and there is no callback for broadcasts. To reach all devices, send the command to each one.
 
 ---
 
@@ -675,9 +712,9 @@ def handle_broadcast(topic, payload):
 | Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
 | `mpremote` cannot find the device | USB cable is power-only, or another process is holding the serial port. | Use a known good data cable, run `lsof /dev/tty.usbmodem*`, and close conflicting terminals. |
-| Device logs `Failed to connect to WiFi` | Incorrect SSID/password or 5 GHz network. | Double-check credentials, ensure the access point exposes a 2.4 GHz network. |
+| `connect()` raises `NetworkUnavailableError`, or the example stops with `Kunde inte ansluta till WiFi` | Incorrect SSID/password or 5 GHz network. | Double-check credentials, ensure the access point exposes a 2.4 GHz network. |
 | No telemetry appears on the broker | MQTT credentials wrong or broker unreachable. | Re-run the broker connectivity checklist, verify firewall rules, confirm broker IP. |
-| Command acknowledgement missing | Command handler raised an exception before `acknowledge_command`. | Wrap handler logic in try/except, log errors, and send `failed` acknowledgements. |
+| Command acknowledgement missing | Command handler raised an exception before `acknowledge_command`, or the `command_id` was missing. | Wrap handler logic in try/except, log errors, and send `failed` acknowledgements. |
 | `MemoryError` during deployment | Files exceed Pico filesystem capacity. | Remove unused examples, compress assets, or use frozen modules. |
 | `ValueError: Device has no controllable LED` | Pico variant lacks onboard LED alias. | Wire an external LED to a known GPIO and adjust `machine.Pin` configuration. |
 | Broker receives malformed JSON | Manual publishes omitted quotes or used single quotes. | Use `mosquitto_pub -m '{"key":"value"}'` or `jq` to generate payloads safely. |
@@ -688,10 +725,10 @@ def handle_broadcast(topic, payload):
 | --- | --- | --- |
 | Acknowledging before the hardware state is confirmed | Hub reports success while device is still changing state | Update hardware first, then send acknowledgement |
 | Running long operations inside command handlers | Blocks the event loop and delays other commands | Keep handlers quick; set flags and handle work in the main loop |
-| Forgetting to call `process_incoming_commands()` regularly | Commands appear delayed or dropped | Call every iteration of your loop with a short timeout |
+| A long `sleep()` in your own main loop | Commands are delayed | Handle incoming messages every round and sleep briefly, or use `start()` |
 | Publishing telemetry only from inside command handlers | Data only updates when commands arrive | Keep telemetry publishing in your main loop |
 
-When stuck, enable debug logging by setting `debug: true` in the configuration. This surfaces additional `[MQTTAdapter]` and `[PicoSwarm]` markers in the serial output, making it easier to trace failures.
+When stuck, enable debug logging with `PicoSwarmClient(debug=True)`. This adds lines marked `[PicoSwarm]` in the serial output, making it easier to trace failures.
 
 ---
 
@@ -704,29 +741,36 @@ mqtt-pico-swarm/
 ├── docs/
 │   ├── API.md
 │   ├── ARCHITECTURE.md
-│   ├── INTEGRATION_GUIDE.md
 │   ├── PROTOCOL.md
-│   └── SETUP.md
+│   ├── SETUP.md
+│   ├── integration_guide.md
+│   └── schema/
 ├── examples/
-│   └── internal-temp-sensor/
-│       ├── config.json
-│       ├── main.py
-│       └── README.md
+│   ├── external-temp-sensor/
+│   ├── internal-temp-sensor/
+│   │   ├── config.json
+│   │   ├── config.json.example
+│   │   └── main.py
+│   ├── seesaw-moist-sensor/
+│   └── waveshare-oled-HAT/
 ├── scripts/
 │   └── deploy_demo.py
 ├── src/
 │   └── mqtt_pico_swarm/
 │       ├── client.py
 │       ├── commands.py
-│       ├── constants.py
+│       ├── config.py
 │       ├── connection.py
+│       ├── constants.py
+│       ├── errors.py
 │       ├── messages.py
 │       ├── mqtt.py
+│       ├── utils.py
 │       └── __init__.py
 └── tests/
     ├── test_client.py
     ├── test_commands.py
-    └── test_config.py
+    └── ...
 ```
 
 ### Your Project Structure
@@ -736,7 +780,8 @@ When integrating the library into an existing project, keep a parallel structure
 ```text
 my_project/
 ├── main.py               # Wraps your existing logic with MQTT integration
-├── config.json           # Your WiFi/MQTT configuration
+├── config.json           # Your MQTT configuration
+├── my_wifi.py            # Your WiFi connection code
 ├── my_sensor.py          # Your sensor module (unchanged)
 ├── my_leds.py            # Your actuator module (unchanged)
 ├── mqtt_pico_swarm/      # Copy of the library or installed as dependency
@@ -761,7 +806,7 @@ Use these real-world scenarios as inspiration. Each follows the same integration
 ## Glossary and Next Steps
 
 - **Ack (Acknowledgement):** Response published by the device to confirm whether a command succeeded or failed.
-- **Broadcast:** Message published by the hub to `hub/broadcast` consumed by all devices.
+- **Broadcast:** Message published by the hub under `hub/broadcast/`. The library handles `hub/broadcast/time-sync`.
 - **Heartbeat:** Periodic message signalling liveness and resource usage.
 - **QoS (Quality of Service):** MQTT delivery guarantee level (0 = at most once, 1 = at least once, 2 = exactly once).
 - **Topic Template:** String pattern used to construct MQTT topics consistently (`hub/devices/{device_id}/...`).

@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - `docs/PROTOCOL.md`: use a broker that stores every retained message, and let a heartbeat override a retained `offline` (#17).
+- `docs/API.md` and `docs/integration_guide.md` match the code. They described methods that do not exist, such as `from_config_file()`, `process_incoming_commands()`, `set_heartbeat_callback()` and `on_connect()`, and wrong keys in `config.json`.
 
 <!-- markdownlint-disable-next-line MD024 -->
 ### Fixed

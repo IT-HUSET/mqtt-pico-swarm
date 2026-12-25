@@ -1,20 +1,21 @@
 # API Documentation: MQTT Pico Swarm
 
-**Version:** 1.0  
-**Date:** November 5, 2025
+**Date:** December 25, 2026
 
 ## Table of Contents
 
 1. [Core Client Class](#core-client-class)
 2. [Connection Management](#connection-management)
-3. [Data Publishing](#data-publishing)
-4. [Command Handling](#command-handling)
-5. [Configuration Management](#configuration-management)
-6. [Event Publishing](#event-publishing)
-7. [Callbacks and Events](#callbacks-and-events)
-8. [Error Handling](#error-handling)
-9. [Utility Functions](#utility-functions)
-10. [Constants and Enums](#constants-and-enums)
+3. [Capabilities](#capabilities)
+4. [Data Publishing](#data-publishing)
+5. [Command Handling](#command-handling)
+6. [Configuration Management](#configuration-management)
+7. [Event Publishing](#event-publishing)
+8. [Logging](#logging)
+9. [Heartbeats](#heartbeats)
+10. [Error Handling](#error-handling)
+11. [Constants and Enums](#constants-and-enums)
+12. [Complete Example: Temperature Sensor](#complete-example-temperature-sensor)
 
 ---
 
@@ -27,23 +28,20 @@ The main class for MQTT communication with a central hub.
 #### Constructor
 
 ```python
-PicoSwarmClient(config_file="config.json", debug=False)
+PicoSwarmClient(config_file="config.json", debug=False, mqtt_adapter=None, time_module=None)
 ```
 
 **Parameters:**
 - `config_file` (str): Path to JSON configuration file (default: "config.json")
-- `debug` (bool): Enable debug logging (default: False)
-
-**Returns:** PicoSwarmClient instance
+- `debug` (bool): Print debug messages from the client (default: False)
+- `mqtt_adapter`, `time_module`: Replacements for the MQTT adapter and the `time` module, mainly for tests
 
 **Example:**
 ```python
 client = PicoSwarmClient(config_file="config.json", debug=True)
 ```
 
-**Raises:**
-- `FileNotFoundError`: If config file does not exist
-- `ValueError`: If config file is invalid JSON
+The constructor does not read the file. `connect()` and `get_config()` do, and raise `ConfigurationError` if it is missing, is not valid JSON or has an invalid value.
 
 ---
 
@@ -51,89 +49,76 @@ client = PicoSwarmClient(config_file="config.json", debug=True)
 
 ### `connect()`
 
-Establish connections to WiFi and MQTT broker.
+Connect to the MQTT broker. The library never starts WiFi: connect it before the call.
 
 ```python
 connect() -> bool
 ```
 
-**Returns:**
-- `True` if successfully connected to both WiFi and MQTT
-- `False` if connection failed
+**Returns:** `True`. A failure raises an error, it never returns `False`.
 
 **Behavior:**
-- Connects to WiFi network specified in config
-- Connects to MQTT broker
-- Subscribes to all command topics
-- Publishes initial online status (retained)
-- Sets up Last Will Testament (LWT)
+- Reads and validates the configuration
+- Sets the Last Will Testament (LWT), a retained `offline` status
+- Connects to the MQTT broker, with up to `max_reconnect_attempts` attempts (0 means no limit) and a delay that doubles from `reconnect_delay` up to 60 seconds
+- Subscribes to all command topics and to time sync
+- Publishes the retained `online` status
 
 **Raises:**
-- `RuntimeError`: If connection fails after max retries
+- `ConfigurationError` when the configuration is missing or invalid
+- `NetworkUnavailableError` when WiFi is down
+- `ConnectionError` when the last attempt fails
 
 **Example:**
 ```python
 client = PicoSwarmClient()
-if client.connect():
-    print("Connected successfully")
-else:
-    print("Connection failed")
+try:
+    client.connect()
+except PicoSwarmException as error:
+    print("Connection failed:", error)
 ```
 
 ### `disconnect()`
 
-Gracefully disconnect from MQTT and WiFi.
+Publish the `offline` status and close the MQTT connection. WiFi stays up.
 
 ```python
 disconnect() -> None
 ```
 
-**Behavior:**
-- Publishes offline status to hub
-- Unsubscribes from all topics
-- Closes MQTT connection
-- Disconnects from WiFi
-
 **Example:**
 ```python
 try:
-    # Application logic
-    pass
+    client.start()
 finally:
     client.disconnect()
 ```
 
 ### `is_connected()`
 
-Check current connection status.
-
 ```python
 is_connected() -> bool
 ```
 
-**Returns:**
-- `True` if connected to both WiFi and MQTT
-- `False` if either connection is lost
+**Returns:** `True` if the MQTT connection is up as far as the client knows. A lost connection is noticed when the client next sends or checks for messages. WiFi is not checked.
 
 **Example:**
 ```python
 if client.is_connected():
     client.publish_data("sensor", {"value": 42})
-else:
-    print("Not connected to hub")
 ```
 
 ### `start()`
 
-Start heartbeat timer and command listener (blocking call).
+Handle commands and send heartbeats until stopped (blocking call).
 
 ```python
 start() -> None
 ```
 
 **Behavior:**
-- Starts periodic heartbeat messages (interval from config)
-- Begins listening for incoming commands
+- Sends a heartbeat at once and then every `heartbeat_interval` seconds
+- Calls the registered callbacks for incoming commands
 - Reconnects to the broker when the MQTT connection drops, with up to `max_reconnect_attempts` attempts
 - Runs until `stop()` is called or an error below is raised
 
@@ -158,32 +143,22 @@ except PicoSwarmException as error:
 
 ### `stop()`
 
-Stop heartbeat and disconnect from broker.
+Make `start()` return, publish the `offline` status and disconnect from the broker. WiFi stays up. Call it from a command callback, because `start()` blocks.
 
 ```python
 stop() -> None
 ```
 
-**Behavior:**
-- Stops heartbeat timer
-- Stops command listener
-- Gracefully disconnects from MQTT; WiFi stays up
-- Publishes final offline status
-
 **Example:**
 ```python
-import signal
-
-def signal_handler(sig, frame):
-    print("Shutting down...")
+@client.on_command("restart")
+def handle_restart(command):
+    client.acknowledge_command(command["command_id"], "success")
     client.stop()
-    exit(0)
 
-signal.signal(signal.SIGINT, signal_handler)
-
-client = PicoSwarmClient()
 client.connect()
-client.start()
+client.start()  # returns after stop()
+machine.reset()
 ```
 
 ---
@@ -216,7 +191,7 @@ The library will automatically inject:
 - `schema_version` – currently `1` if not already set
 
 **Returns:**
-- `True` if published successfully
+- `True` if published successfully. A failure raises `ConnectionError`.
 
 **QoS:** 1 (At Least Once)
 
@@ -263,7 +238,7 @@ client.publish_capabilities(CAPABILITIES)
 
 ### `publish_data(sensor_type, data, unit=None, timestamp=None)`
 
-Publish sensor or event data to the hub.
+Publish sensor data to the hub. Like the other publishing methods, it first reconnects if the connection is lost.
 
 ```python
 publish_data(sensor_type: str, data: dict, unit: str = None, timestamp: str = None) -> bool
@@ -276,8 +251,7 @@ publish_data(sensor_type: str, data: dict, unit: str = None, timestamp: str = No
 - `timestamp` (str, optional): ISO 8601 timestamp (auto-generated if not provided)
 
 **Returns:**
-- `True` if published successfully
-- `False` if publish failed
+- `True` if published successfully. A failure raises `ConnectionError`.
 
 **QoS:** 1 (At Least Once)
 
@@ -305,10 +279,10 @@ client.publish_data("PIR", {
 
 ### `on_command(command_type, callback)`
 
-Register callback function for specific command type.
+Register callback function for specific command type. Without `callback`, it works as a decorator.
 
 ```python
-on_command(command_type: str, callback: callable) -> None
+on_command(command_type: str, callback: callable = None) -> callable
 ```
 
 **Parameters:**
@@ -333,7 +307,7 @@ def callback(command: dict) -> None:
 - `type` equals the command's `id` in the device's capabilities. Commands that share a topic (`display_text` and `clear_display` both use `commands/action`) are told apart by it.
 - The other top-level fields, apart from optional metadata such as `timestamp`, are command parameters, named as in capabilities; a dotted parameter name such as `mqtt.port` arrives nested, as `{"mqtt": {"port": 1883}}`. See [PROTOCOL.md §6 Command Message](PROTOCOL.md#6-command-message).
 
-**Note:** Callback must call `acknowledge_command()` to notify hub of completion.
+**Note:** The callback must call `acknowledge_command()`, because the library never does. Its return value is ignored. If it raises an error, the client counts it in `error_count` and carries on, but the hub gets no answer. Catch errors and acknowledge with `"failed"`.
 
 **Example - Config Command:**
 ```python
@@ -341,10 +315,8 @@ def callback(command: dict) -> None:
 def handle_config(command):
     print(f"Received config: {command}")
 
-    # Apply configuration
-    new_interval = command.get('heartbeat_interval', 60)
-
-    # Acknowledge success
+    # Apply your application's own settings here. For the library's settings,
+    # see update_config().
     client.acknowledge_command(command['command_id'], "success")
 ```
 
@@ -361,28 +333,30 @@ def handle_action(command):
         client.acknowledge_command(command_id, "failed", "Unknown action")
 ```
 
-### `acknowledge_command(command_id, status, message="")`
+### `acknowledge_command(command_id, status, message="", result="", timestamp=None)`
 
 Send acknowledgment for received command.
 
 ```python
-acknowledge_command(command_id: str, status: str, message: str = "") -> bool
+acknowledge_command(command_id: str, status: str, message: str = "",
+                    result: dict | str = "", timestamp: str = None) -> bool
 ```
 
 **Parameters:**
 - `command_id` (str): ID of the command being acknowledged
 - `status` (str): "success" or "failed"
 - `message` (str, optional): Additional details about execution
+- `result` (dict or str, optional): Result data, such as the new state
+- `timestamp` (str, optional): ISO 8601 timestamp (auto-generated if not provided)
 
 **Returns:**
-- `True` if acknowledgment sent successfully
-- `False` if send failed
+- `True` if acknowledgment sent successfully. A failure raises `ConnectionError`.
 
 **QoS:** 1 (At Least Once)
 
 **Topic:** `hub/devices/{device_id}/commands/ack`
 
-**Note:** MUST be called from within command callback to confirm command receipt and execution.
+**Note:** Every command with a `command_id` needs one, also when it fails.
 
 **Example:**
 ```python
@@ -428,55 +402,40 @@ print(f"Device ID: {config['device_id']}")
 print(f"Heartbeat interval: {config['heartbeat_interval']}")
 ```
 
-### `update_config(new_config)`
+### `update_config(updates, persist=True)`
 
-Update device configuration and save to file.
+Change the configuration and save it to the file. Only allowed while disconnected.
 
 ```python
-update_config(new_config: dict) -> bool
+update_config(updates: dict, persist: bool = True) -> dict
 ```
 
 **Parameters:**
-- `new_config` (dict): New configuration parameters (partial or complete)
+- `updates` (dict): New values. They are merged with the current configuration.
+- `persist` (bool): Write the result to the configuration file (default: True)
 
-**Returns:**
-- `True` if configuration updated successfully
-- `False` if update failed
+**Returns:** Dictionary containing the new configuration
 
-**Behavior:**
-- Merges new config with existing config
-- Validates configuration
-- Persists to JSON file
-- Takes effect immediately
+**Raises:** `ConfigurationError` when the client is connected, when a value is invalid, or when the file cannot be written
 
-**Example:**
+**When it takes effect:** At the next `connect()`. The `mqtt` section is the exception: a client keeps the broker, port, credentials and client id of its first `connect()`, so restart the board or create a new client.
+
+**Example - Change settings by command:**
 ```python
-# Update single parameter
-client.update_config({
-    "heartbeat_interval": 120
-})
+new_settings = {}
 
-# Update multiple parameters
-client.update_config({
-    "heartbeat_interval": 120,
-    "device_type": "advanced_sensor"
-})
-```
+@client.on_command("config")
+def handle_config(command):
+    if "heartbeat_interval" in command:
+        new_settings["heartbeat_interval"] = command["heartbeat_interval"]
+    client.acknowledge_command(command["command_id"], "success")
+    client.stop()  # update_config() needs a closed connection
 
-### `get_device_id()`
-
-Get the device ID from configuration.
-
-```python
-get_device_id() -> str
-```
-
-**Returns:** Device ID string
-
-**Example:**
-```python
-device_id = client.get_device_id()
-print(f"This device is: {device_id}")
+client.connect()
+client.start()  # returns after stop()
+if new_settings:
+    client.update_config(new_settings)
+machine.reset()
 ```
 
 ---
@@ -500,8 +459,7 @@ publish_event(event_type: str, event_code: str, message: str,
 - `timestamp` (str, optional): ISO 8601 timestamp (auto-generated if not provided)
 
 **Returns:**
-- `True` if published successfully
-- `False` if publish failed
+- `True` if published successfully. A failure raises `ConnectionError`.
 
 **QoS:** 1 (At Least Once)
 
@@ -513,7 +471,7 @@ def read_sensor():
     try:
         sensor.measure()
         return sensor.temperature()
-    except TimeoutError:
+    except OSError:
         client.publish_event(
             event_type="error",
             event_code="SENSOR_TIMEOUT",
@@ -560,7 +518,7 @@ publish_log(level: str, logger: str, message: str,
 - `timestamp` (str, optional): ISO 8601 timestamp (auto-generated if not provided).
 
 **Returns:**
-- `True` if published successfully
+- `True` if published successfully. A failure raises `ConnectionError`.
 
 **QoS:** 0 (At Most Once)
 
@@ -587,85 +545,33 @@ client.publish_log(
 
 ---
 
-## Callbacks and Events
+## Heartbeats
 
-### `on_connect(callback)`
+`start()` sends heartbeats by itself. An application with its own main loop calls `send_heartbeat()` instead.
 
-Register callback for successful connection to MQTT broker.
+### `send_heartbeat()`
+
+Publish a heartbeat now, with `uptime_seconds` since `connect()`, `memory_free` and `error_count`.
 
 ```python
-on_connect(callback: callable) -> None
+send_heartbeat() -> bool
 ```
 
-**Callback Signature:**
-```python
-def on_connect() -> None:
-    pass
-```
+**Returns:**
+- `True` if published successfully. A failure raises `ConnectionError`.
 
-**Example:**
-```python
-@client.on_connect
-def on_connected():
-    print("Successfully connected to MQTT broker")
-    # Initialize sensors
-    initialize_sensors()
-```
+**QoS:** 0 (At Most Once)
 
-### `on_disconnect(callback)`
+**Topic:** `hub/devices/{device_id}/heartbeat`
 
-Register callback for disconnection from MQTT broker.
+**Note:** Without `start()`, call it at least every six days, or `uptime_seconds` is wrong. The parameter `now` from older versions is accepted but ignored.
+
+### `get_error_count()`
+
+Get the number of errors raised by command callbacks. It is sent as `error_count` in each heartbeat.
 
 ```python
-on_disconnect(callback: callable) -> None
-```
-
-**Callback Signature:**
-```python
-def on_disconnect() -> None:
-    pass
-```
-
-**Example:**
-```python
-@client.on_disconnect
-def on_disconnected():
-    print("Disconnected from MQTT broker")
-    print("Attempting to reconnect...")
-```
-
-### `set_heartbeat_callback(callback)`
-
-Override default heartbeat data with custom callback.
-
-```python
-set_heartbeat_callback(callback: callable) -> None
-```
-
-**Callback Signature:**
-```python
-def custom_heartbeat() -> dict:
-    # Return dict with custom heartbeat data
-    return {
-        "uptime_seconds": get_uptime(),
-        "memory_free": gc.mem_free(),
-        "temperature": read_onboard_temp(),
-        "custom_metric": read_custom_sensor()
-    }
-```
-
-**Example:**
-```python
-def enhanced_heartbeat():
-    import gc
-    return {
-        "uptime_seconds": utime.time(),
-        "memory_free": gc.mem_free(),
-        "error_count": error_counter,
-        "last_sensor_reading": last_temp
-    }
-
-client.set_heartbeat_callback(enhanced_heartbeat)
+get_error_count() -> int
 ```
 
 ---
@@ -676,99 +582,40 @@ client.set_heartbeat_callback(enhanced_heartbeat)
 
 ```
 PicoSwarmException (base for all library exceptions)
-  +-- ConnectionError
-  +-- ConfigurationError
-  +-- MessageError
-  +-- TimeoutError
-  +-- NetworkUnavailableError
+  +-- ConfigurationError       invalid or missing configuration
+  +-- ConnectionError          the broker cannot be reached, or the client is not connected
+  +-- MessageError             a callback is not callable
+  +-- NetworkUnavailableError  WiFi is down
+  +-- TimeoutError             not raised by the library today
 ```
+
+Import them from `mqtt_pico_swarm`. `ConnectionError` and `TimeoutError` are not Python's built-in errors with the same names, so `except ConnectionError` without the import does not catch the library's.
+
+`start()` raises `RuntimeError` if `connect()` has not been called.
 
 ### Error Handling Best Practices
 
 ```python
-import time
+import machine
+from mqtt_pico_swarm import PicoSwarmClient, PicoSwarmException
 
 client = PicoSwarmClient()
 
 try:
     client.connect()
-except ConnectionError as e:
-    print(f"Failed to connect: {e}")
-    exit(1)
-
-try:
     client.start()
-except KeyboardInterrupt:
-    print("Interrupted by user")
-except Exception as e:
-    print(f"Unexpected error: {e}")
-    client.publish_event("error", "FATAL_ERROR", str(e), "critical")
-finally:
-    client.disconnect()
+except PicoSwarmException as error:
+    print("Restarting:", error)
+    machine.reset()
 ```
 
----
-
-## Utility Functions
-
-### `get_device_status()`
-
-Get current device status information.
-
-```python
-get_device_status() -> dict
-```
-
-**Returns:**
-```python
-{
-    "device_id": "pico-001",
-    "device_type": "temperature_sensor",
-    "status": "online",
-    "uptime_seconds": 3600,
-    "memory_free": 45000,
-    "error_count": 0,
-    "wifi_signal_strength": -65,
-    "timestamp": "2025-11-05T10:37:00Z"
-}
-```
-
-**Example:**
-```python
-status = client.get_device_status()
-print(f"Uptime: {status['uptime_seconds']} seconds")
-```
-
-### `get_connection_stats()`
-
-Get MQTT connection statistics.
-
-```python
-get_connection_stats() -> dict
-```
-
-**Returns:**
-```python
-{
-    "connected": True,
-    "mqtt_connected": True,
-    "wifi_connected": True,
-    "messages_sent": 1234,
-    "messages_received": 567,
-    "last_message_time": "2025-11-05T10:37:15Z",
-    "reconnect_count": 2
-}
-```
-
-**Example:**
-```python
-stats = client.get_connection_stats()
-print(f"Messages sent: {stats['messages_sent']}")
-```
+The restart also reconnects WiFi, if your startup code does that.
 
 ---
 
 ## Constants and Enums
+
+Import them from `mqtt_pico_swarm.constants`.
 
 ### Command Types
 
@@ -776,6 +623,8 @@ print(f"Messages sent: {stats['messages_sent']}")
 COMMAND_TYPE_CONFIG = "config"
 COMMAND_TYPE_ACTION = "action"
 COMMAND_TYPE_RESTART = "restart"
+COMMAND_TYPE_TRIGGER_DATA = "trigger-data"
+COMMAND_TYPE_LIGHT = "light"
 ```
 
 ### Event Types
@@ -797,95 +646,55 @@ SEVERITY_INFO = "info"
 
 ### Common Event Codes
 
-```python
-EVENT_CODE_SENSOR_TIMEOUT = "SENSOR_TIMEOUT"
-EVENT_CODE_WIFI_DISCONNECT = "WIFI_DISCONNECT"
-EVENT_CODE_MQTT_DISCONNECT = "MQTT_DISCONNECT"
-EVENT_CODE_INVALID_CONFIG = "INVALID_CONFIG"
-EVENT_CODE_MEMORY_LOW = "MEMORY_LOW"
-EVENT_CODE_COMMAND_FAILED = "COMMAND_FAILED"
-EVENT_CODE_INVALID_MESSAGE_FORMAT = "INVALID_MESSAGE_FORMAT"
-```
+The library has no constants for event codes. Use these strings when they fit:
+
+`SENSOR_TIMEOUT`, `WIFI_DISCONNECT`, `MQTT_DISCONNECT`, `INVALID_CONFIG`, `MEMORY_LOW`, `COMMAND_FAILED`, `INVALID_MESSAGE_FORMAT`
 
 ---
 
 ## Complete Example: Temperature Sensor
 
+The sensor is read when the hub sends the command `read_now`. To send readings at an interval, see [Timed Telemetry Publishing](integration_guide.md#timed-telemetry-publishing).
+
 ```python
-from mqtt_pico_swarm import PicoSwarmClient
-from machine import Pin
+import machine
 from dht import DHT22
-import time
-import gc
+from mqtt_pico_swarm import PicoSwarmClient, PicoSwarmException
 
-# Initialize hardware
-sensor = DHT22(Pin(15))
+from my_wifi import connect_wifi  # your own code, see README.md
 
-# Initialize MQTT client
-client = PicoSwarmClient(config_file="config.json", debug=False)
-
-# Connection callbacks
-@client.on_connect
-def on_connected():
-    print("Connected to MQTT hub!")
-    gc.collect()
-
-@client.on_disconnect
-def on_disconnected():
-    print("Lost connection, attempting to reconnect...")
-
-# Command handlers
-@client.on_command("config")
-def handle_config(command):
-    try:
-        interval = command.get('heartbeat_interval', 60)
-        client.update_config({"heartbeat_interval": interval})
-        client.acknowledge_command(command['command_id'], "success")
-    except Exception as e:
-        client.acknowledge_command(command['command_id'], "failed", str(e))
+sensor = DHT22(machine.Pin(15))
+client = PicoSwarmClient(config_file="config.json")
 
 @client.on_command("action")
 def handle_action(command):
-    if command.get('type') == 'read_now':
-        try:
-            sensor.measure()
-            client.publish_data("DHT22", {
-                "temperature": sensor.temperature(),
-                "humidity": sensor.humidity()
-            }, unit="celsius")
-            client.acknowledge_command(command['command_id'], "success")
-        except Exception as e:
-            client.publish_event("error", "SENSOR_READ_FAILED", str(e), "warning")
-            client.acknowledge_command(command['command_id'], "failed")
-
-# Main application
-def main():
-    # Connect
-    if not client.connect():
-        client.publish_event("error", "CONNECTION_FAILED", "Could not connect", "error")
+    command_id = command.get("command_id")
+    if command.get("type") != "read_now":
+        client.acknowledge_command(command_id, "failed", "Unknown action")
         return
-
-    # Override heartbeat with custom data
-    def custom_heartbeat():
-        return {
-            "uptime_seconds": time.time(),
-            "memory_free": gc.mem_free(),
-            "error_count": 0
-        }
-
-    client.set_heartbeat_callback(custom_heartbeat)
-
-    # Publish startup event
-    client.publish_event("info", "DEVICE_STARTED", "Sensor initialized", "info")
-
-    # Main loop
     try:
+        sensor.measure()
+    except OSError as error:
+        client.publish_event("error", "SENSOR_READ_FAILED", str(error), "warning")
+        client.acknowledge_command(command_id, "failed", str(error))
+        return
+    client.publish_data("DHT22", {
+        "temperature": sensor.temperature(),
+        "humidity": sensor.humidity()
+    }, unit="celsius")
+    client.acknowledge_command(command_id, "success")
+
+def main():
+    connect_wifi()
+    try:
+        client.connect()
+        client.publish_event("info", "DEVICE_STARTED", "Sensor initialized")
         client.start()
-    except KeyboardInterrupt:
-        print("Shutting down...")
+    except PicoSwarmException as error:
+        print("Restarting:", error)
+        machine.reset()
     finally:
-        client.publish_event("info", "DEVICE_SHUTDOWN", "Device shutting down", "info")
-        client.disconnect()
+        client.disconnect()  # after Ctrl+C
 
 if __name__ == "__main__":
     main()
@@ -896,5 +705,6 @@ if __name__ == "__main__":
 ## See Also
 
 - [README.md](../README.md) - Project overview
+- [integration_guide.md](integration_guide.md) - Step-by-step guide
 - [PROTOCOL.md](PROTOCOL.md) - MQTT protocol specification
 - [ARCHITECTURE.md](ARCHITECTURE.md) - System design
