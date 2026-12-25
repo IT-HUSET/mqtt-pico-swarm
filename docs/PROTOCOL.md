@@ -594,6 +594,7 @@ Pico W Starts Up
     +-- Subscribe to:
     |   - hub/devices/{device_id}/commands/config
     |   - hub/devices/{device_id}/commands/action
+    |   - hub/devices/{device_id}/commands/{command_type} (restart, trigger-data, light, custom types)
     |   - hub/broadcast/#
     |
     +-- Publish Status Message (QoS 1, Retained)
@@ -763,7 +764,7 @@ Pico W Receives Command
 #### **Light Command**
 
 - **Topic:** `hub/devices/{device_id}/commands/light`
-  - Devices already subscribe via `hub/devices/{device_id}/commands/#` but may also subscribe explicitly if desired.
+  - The library subscribes to one topic per command type: the built-in ones, `light` included, and each type registered with `on_command`.
 - **QoS:** 1 (at least once)
 - **Retained:** No (transient state change)
 - **Purpose:** Unified LED control for simple, PWM, and RGB-capable devices.
@@ -1020,7 +1021,7 @@ If Pico W doesn't acknowledge within 30 seconds:
 Time: 10:30:00 - Pico W boots
   -> Connects to WiFi
   -> Connects to MQTT (client_id: pico-001, clean_session: false)
-  -> Subscribes to: hub/devices/pico-001/commands/#
+  -> Subscribes to: hub/devices/pico-001/commands/{command_type}, one per command type
   -> Subscribes to: hub/broadcast/#
 
 Time: 10:30:02 - Pico W sends status

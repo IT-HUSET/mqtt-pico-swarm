@@ -170,6 +170,8 @@ class PicoSwarmClient:
         def register(func):
             wrapped = self._wrap_command_callback(func)
             self._command_handler.on(command_type, wrapped)
+            if self._connection_manager:
+                self._connection_manager.subscribe_command(command_type)
             return func
 
         if callback is None:

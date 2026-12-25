@@ -54,14 +54,18 @@ class CommandHandler:
         return handled
 
     def subscribed_topics(self, device_id):
-        """Return list of command topics to subscribe to for device."""
-        return [
-            constants.device_command_topic(device_id, constants.COMMAND_TYPE_CONFIG),
-            constants.device_command_topic(device_id, constants.COMMAND_TYPE_ACTION),
-            constants.device_command_topic(device_id, constants.COMMAND_TYPE_RESTART),
-            constants.device_command_topic(device_id, constants.COMMAND_TYPE_TRIGGER_DATA),
-            constants.device_command_topic(device_id, constants.COMMAND_TYPE_LIGHT),
+        """Return the built-in command topics plus one for each other registered type."""
+        command_types = [
+            constants.COMMAND_TYPE_CONFIG,
+            constants.COMMAND_TYPE_ACTION,
+            constants.COMMAND_TYPE_RESTART,
+            constants.COMMAND_TYPE_TRIGGER_DATA,
+            constants.COMMAND_TYPE_LIGHT,
         ]
+        for command_type in self._callbacks:
+            if command_type not in command_types:
+                command_types.append(command_type)
+        return [constants.device_command_topic(device_id, command_type) for command_type in command_types]
 
 
 def _parse_payload(payload_bytes):

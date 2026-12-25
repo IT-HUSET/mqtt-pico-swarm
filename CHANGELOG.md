@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 
 - A reconnect inside the client republishes the retained `online` status. Before, the broker's `offline` last will for the lost connection stayed retained until the device restarted (kumlien/led-hack#49).
 - The last will is built at each connect, so its timestamp is that connection's and not the first one's.
+- A custom command type registered with `on_command` is now subscribed to, at once when connected and otherwise at the next connect. Before, only the five built-in types were, so its commands never arrived (#8).
 
 ## [1.1.0] - 2025-11-16
 

@@ -304,7 +304,7 @@ on_command(command_type: str, callback: callable) -> None
 ```
 
 **Parameters:**
-- `command_type` (str): Last segment of the command topic (`hub/devices/{device_id}/commands/{command_type}`): "config", "action", "restart", "trigger-data", "light", or custom type
+- `command_type` (str): Last segment of the command topic (`hub/devices/{device_id}/commands/{command_type}`): "config", "action", "restart", "trigger-data", "light", or custom type. The client subscribes to a custom type's topic when it is registered, or at the next connect if it is not connected
 - `callback` (callable): Function to handle the command
 
 **Callback Signature:**

@@ -93,6 +93,16 @@ class CommandHandlerTests(unittest.TestCase):
 
         self.assertEqual(calls, ["second"])
 
+    def test_subscribed_topics_are_built_ins_plus_registered_types_once(self):
+        self.handler.on(constants.COMMAND_TYPE_LIGHT, lambda payload: None)
+        self.handler.on("broker", lambda payload: None)
+
+        expected = ["config", "action", "restart", "trigger-data", "light", "broker"]
+        self.assertEqual(
+            sorted(self.handler.subscribed_topics("pico-1")),
+            sorted("hub/devices/pico-1/commands/" + command_type for command_type in expected),
+        )
+
     def test_register_non_callable_raises(self):
         with self.assertRaises(MessageError):
             self.handler.on(constants.COMMAND_TYPE_CONFIG, "not-callable")

@@ -2,6 +2,7 @@
 
 import time
 
+from . import constants
 from .errors import ConnectionError, NetworkUnavailableError
 from .utils import is_network_available, log
 
@@ -135,6 +136,15 @@ class ConnectionManager:
         except ConnectionError:
             self._connected = False
             raise
+
+    def subscribe_command(self, command_type):
+        """Subscribe to one command type now; without a connection, the next connect does it."""
+        if not self._adapter.is_connected():
+            return
+        try:
+            self._adapter.subscribe(constants.device_command_topic(self._device_id, command_type), qos=0)
+        except ConnectionError as error:
+            log(self._debug, "Failed to subscribe to command {}: {}".format(command_type, error))
 
     def _subscribe_commands(self):
         for topic in self._command_handler.subscribed_topics(self._device_id):
