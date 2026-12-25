@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-25
+
 <!-- markdownlint-disable-next-line MD024 -->
 ### Added
 
