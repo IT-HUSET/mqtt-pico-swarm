@@ -156,7 +156,7 @@ graph TD
    ```python
    >>> import mqtt_pico_swarm
    >>> mqtt_pico_swarm.__version__
-   '1.2.1'
+   '1.2.2'
    ```
 
 5. Copy `examples/internal-temp-sensor/config.json.example` to the board as `config.json` and update broker credentials.
