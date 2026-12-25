@@ -276,6 +276,55 @@ class PicoSwarmClientTests(unittest.TestCase):
         self.assertEqual(json.loads(will_payload)["timestamp"], "2026-12-25T13:40:00Z")
         self.assertTrue(will_retain)
 
+    def _command_subscriptions(self, command_type):
+        topic = constants.device_command_topic("pico-001", command_type)
+        return [t for t, _ in self.adapter.subscriptions if t == topic]
+
+    def test_custom_command_registered_before_connect_is_subscribed(self):
+        # Without a subscription the broker never delivers the command, and nothing reports it (#8).
+        self.client.on_command("broker", lambda command: None)
+        self.client.connect()
+
+        self.assertEqual(len(self._command_subscriptions("broker")), 1)
+
+    def test_custom_command_registered_while_connected_is_subscribed_and_survives_reconnect(self):
+        self.client.connect()
+        self.client.on_command("broker", lambda command: None)
+        self.assertEqual(len(self._command_subscriptions("broker")), 1)
+
+        self.adapter.connected = False
+        self.adapter.subscriptions.clear()
+        with patch("mqtt_pico_swarm.connection.is_network_available", return_value=True):
+            self.client._connection_manager.ensure_connected()
+
+        self.assertEqual(len(self._command_subscriptions("broker")), 1)
+
+    def test_custom_command_registered_while_link_is_down_waits_for_reconnect(self):
+        self.client.connect()
+        self.adapter.connected = False
+        self.client.on_command("broker", lambda command: None)
+        self.assertEqual(self._command_subscriptions("broker"), [])
+
+        with patch("mqtt_pico_swarm.connection.is_network_available", return_value=True):
+            self.client._connection_manager.ensure_connected()
+
+        self.assertEqual(len(self._command_subscriptions("broker")), 1)
+
+    def test_failed_subscribe_in_on_command_is_retried_at_reconnect(self):
+        # The link can drop unnoticed; registering a handler must not crash the device then.
+        self.client.connect()
+
+        def failing_subscribe(topic, qos=0):
+            self.adapter.connected = False
+            raise ConnectionError("link lost")
+
+        with patch.object(self.adapter, "subscribe", failing_subscribe):
+            self.client.on_command("broker", lambda command: None)
+        with patch("mqtt_pico_swarm.connection.is_network_available", return_value=True):
+            self.client._connection_manager.ensure_connected()
+
+        self.assertEqual(len(self._command_subscriptions("broker")), 1)
+
     def test_get_config_returns_loaded_config(self):
         config = self.client.get_config()
         self.assertEqual(config["device_id"], "pico-001")
