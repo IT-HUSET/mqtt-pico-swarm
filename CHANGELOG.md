@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- `docs/PROTOCOL.md`: use a broker that stores every retained message, and let a heartbeat override a retained `offline` (#17).
+
 ## [1.2.2] - 2026-12-25
 
 <!-- markdownlint-disable-next-line MD024 -->

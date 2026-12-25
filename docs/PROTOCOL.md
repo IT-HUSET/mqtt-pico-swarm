@@ -578,6 +578,8 @@ According to MQTT 5.0 specification:
 | Events | No | Historical events in database |
 | Commands | No | Commands are transient |
 
+**Use a broker that stores every retained message**, such as your own Mosquitto. A public broker may deliver a message to connected subscribers without storing it, so a UI opened later finds no status or capabilities, or an old status. `broker.emqx.io` did this in tests (#17).
+
 ---
 
 ## Connection Lifecycle
@@ -688,6 +690,7 @@ FOR EACH device:
 - **Heartbeat Expected Every:** 60 seconds
 - **Grace Period (SUSPECT):** 120 seconds (2 missed heartbeats)
 - **Offline Threshold:** 180 seconds (3 missed heartbeats)
+- **Stale status:** A hub or UI treats a device as online when a heartbeat arrives, even if the retained status it read says `offline` or is missing. An `offline` that arrives live, without the retain flag, still counts until the next heartbeat.
 
 ### 3. Device Registry Update
 
