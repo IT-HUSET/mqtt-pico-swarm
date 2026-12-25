@@ -13,7 +13,7 @@ Provide a lightweight, robust MicroPython library that abstracts away MQTT compl
 
 1. **Separation of Concerns** - Clear boundaries between connection management, message formatting, and application logic
 2. **Low Resource Footprint** - Minimal memory usage (target: <25 KB with library + buffers)
-3. **Robustness** - Automatic reconnection via umqtt.robust2, graceful error handling
+3. **Robustness** - Automatic reconnection in ConnectionManager, graceful error handling
 4. **Protocol Compliance** - Strictly adheres to defined MQTT protocol
 5. **Easy to Use** - High-level API that hides MQTT details
 6. **Testable** - Modular design enables unit testing
@@ -34,10 +34,10 @@ Application Layer
 |
 +-- Infrastructure Layer
 |   - ConfigManager (configuration)
-|   - MQTTAdapter (umqtt.robust2 wrapper)
+|   - MQTTAdapter (umqtt.simple2 wrapper)
 |
 +-- External Dependencies
-|   - umqtt.robust2 (MQTT library with robust reconnection)
+|   - umqtt.simple2 (MQTT library)
 |   - MicroPython stdlib
 |
 +-- External Services (Network)
@@ -45,22 +45,17 @@ Application Layer
     - WiFi network
 ```
 
-## Why umqtt.robust2?
+## Why umqtt.simple2?
 
-**umqtt.robust2** was chosen over alternatives because it:
+**umqtt.simple2** only speaks MQTT over one socket. The library handles the rest itself:
 
-1. **Built-in Reconnection** - Handles WiFi and MQTT reconnection automatically
-2. **Queue Management** - Stores unsent messages during disconnections
-3. **Auto-resubscription** - Automatically resubscribes to topics after reconnect
-4. **Non-blocking** - Designed for embedded systems with single-threaded execution
-5. **Proven** - Widely used in MicroPython IoT projects
-6. **Minimal Overhead** - Lightweight implementation suitable for Pico W
+1. **Reconnection** - `ConnectionManager` reconnects with backoff
+2. **Resubscription** - `ConnectionManager` subscribes to all command topics at each connect
+3. **No queue** - A message that cannot be sent raises `ConnectionError`; the application decides whether to retry
 
 ### Installation
 
-```bash
-micropython -m upip install micropython-umqtt.robust2
-```
+See [SETUP.md](SETUP.md#3-install-umqttsimple2-dependency).
 
 ## Module Structure
 
@@ -73,7 +68,7 @@ mqtt-pico-swarm/
 |   +-- connection_manager.py    # WiFi/MQTT connection handling
 |   +-- config_manager.py        # Configuration file handling
 |   +-- command_handler.py       # Command dispatch and callbacks
-|   +-- mqtt_adapter.py          # Wrapper around umqtt.robust2
+|   +-- mqtt_adapter.py          # Wrapper around umqtt.simple2
 |   +-- errors.py                # Custom exceptions
 |   +-- constants.py             # Constants and enums
 |   +-- utils.py                 # Utility functions
@@ -104,10 +99,8 @@ mqtt-pico-swarm/
 ```
 mqtt-pico-swarm/
   |
-  +-- umqtt.robust2 (external, installed via upip)
+  +-- umqtt.simple2 (external, copied to /lib/umqtt)
   |    - Provides MQTTClient class
-  |    - Handles reconnection logic
-  |    - Manages message queue
   |
   +-- MicroPython stdlib
        +-- network (WiFi connection)
@@ -122,7 +115,7 @@ mqtt-pico-swarm/
 
 - **Mosquitto NOT a dependency** - It runs on the hub (external service)
 - **No other MicroPython libraries needed** - Uses stdlib only
-- **umqtt.robust2 is the ONLY external dependency**
+- **umqtt.simple2 is the ONLY external dependency**
 
 ## Core Classes
 
@@ -151,7 +144,7 @@ def stop() -> None
 
 **Responsibility:** WiFi and MQTT connection management
 
-**Uses:** umqtt.robust2 for automatic reconnection
+**Uses:** MQTTAdapter for each connection attempt
 
 **Reconnection Strategy:**
 ```
@@ -206,7 +199,7 @@ Attempt Reconnect
 
 **File:** `mqtt_adapter.py`
 
-**Responsibility:** Wrap umqtt.robust2
+**Responsibility:** Wrap umqtt.simple2
 
 **Key Methods:**
 ```python
@@ -219,7 +212,7 @@ def is_connected()
 ```
 
 **Why Wrapper?**
-- Isolates umqtt.robust2 dependency
+- Isolates umqtt.simple2 dependency
 - Custom error handling
 - Consistent interface
 - Easy to test and mock
@@ -244,7 +237,7 @@ client.connect()
   |
   +-- ConnectionManager.connect_mqtt()
        +-- MQTTAdapter.connect()
-       |    +-- umqtt.robust2.MQTTClient
+       |    +-- umqtt.simple2.MQTTClient
        +-- MQTTAdapter.set_last_will()
        +-- MQTTAdapter.subscribe(command_topics)
   |
@@ -279,9 +272,9 @@ MQTTAdapter.publish()
   +-- Retained: No
   |
   v
-umqtt.robust2 handles delivery
-  +-- Ensures delivery (QoS 1)
-  +-- Retries on failure
+umqtt.simple2 sends the message once
+  +-- A send error raises ConnectionError
+  +-- A missing QoS 1 acknowledgment is not reported or resent
   |
   v
 Hub receives message
@@ -294,7 +287,7 @@ Hub publishes command to:
   hub/devices/pico-001/commands/action
   |
   v
-umqtt.robust2 receives message
+umqtt.simple2 receives message
   |
   v
 CommandHandler.dispatch()
@@ -359,7 +352,7 @@ def handle(payload):
 ```python
 class MQTTAdapter:
     def __init__(self):
-        self.client = MQTTClient(...)  # Wrap umqtt.robust2
+        self.client = MQTTClient(...)  # Wrap umqtt.simple2
 ```
 
 ### 3. Strategy
@@ -382,7 +375,7 @@ PicoSwarmException
 
 ### Strategy
 
-1. **Network Errors** - Auto-reconnect (umqtt.robust2)
+1. **Network Errors** - Auto-reconnect (ConnectionManager)
 2. **Config Errors** - Fail fast
 3. **Runtime Errors** - Publish event, continue
 4. **Critical Errors** - Log and may require restart
@@ -398,7 +391,7 @@ PicoSwarmException
 - Reuse buffers
 - No large allocations in loops
 - Periodic `gc.collect()`
-- umqtt.robust2 is lightweight
+- umqtt.simple2 is lightweight
 
 ### Limits
 
@@ -411,10 +404,9 @@ PicoSwarmException
 
 ## Design Decisions
 
-### 1. umqtt.robust2 (not umqtt.robust)
-- Better reconnection handling
-- Auto queue management
-- Proven for IoT
+### 1. umqtt.simple2 (not umqtt.robust2)
+- Reconnection is in ConnectionManager, so backoff, last will and resubscription are in one place
+- No hidden message queue
 
 ### 2. Wrapper Pattern
 - Isolate dependency

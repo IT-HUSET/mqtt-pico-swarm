@@ -143,10 +143,10 @@ graph TD
 3. (Optional) Install the demo and `umqtt.simple2` with the helper script:
 
    ```bash
-   python scripts/deploy_demo.py --port auto --install-umqtt --skip-library
+   python scripts/deploy_demo.py --port auto --install-umqtt
    ```
 
-   - The script skips the library (already installed via `mip`), copies the demo code, and installs `micropython-umqtt.simple2` under `/lib/umqtt`.
+   - The script copies the library from your clone, which replaces the one installed via `mip`, copies the demo code to `main.py`, and installs `micropython-umqtt.simple2` under `/lib/umqtt`.
 4. Verifiera versionen i REPL:
 
    ```bash

@@ -26,7 +26,7 @@ def _default_client_factory(client_id, server, port, user, password, keepalive, 
 
 
 class MQTTAdapter:
-    """Tunn wrapper som ger konsekvent gränssnitt mot umqtt.robust2."""
+    """Tunn wrapper som ger konsekvent gränssnitt mot umqtt.simple2."""
 
     def __init__(self, client_factory=None):
         self._client_factory = client_factory or _default_client_factory
