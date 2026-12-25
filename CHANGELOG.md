@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Time sync from `epoch_ms` sets the right date on ESP32, which counts time from 2000. Before, the clock ended up 30 years ahead (#4).
+- Time sync from `epoch_ms` is exact to the second. Before, 32-bit floats on the board could make it wrong by up to two minutes, on Pico W too.
+
 ## [1.2.0] - 2026-12-25
 
 <!-- markdownlint-disable-next-line MD024 -->

@@ -2,9 +2,10 @@
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from mqtt_pico_swarm import constants
 from mqtt_pico_swarm.client import PicoSwarmClient
@@ -324,6 +325,34 @@ class PicoSwarmClientTests(unittest.TestCase):
             self.client._connection_manager.ensure_connected()
 
         self.assertEqual(len(self._command_subscriptions("broker")), 1)
+
+    def _time_sync(self, payload, port_epoch_offset=0):
+        """Apply a time-sync on a port whose epoch is the offset after 1970; return the RTC tuple."""
+        self.clock.gmtime = lambda seconds: time.gmtime(seconds + port_epoch_offset)
+        self.client.connect()
+        with patch("mqtt_pico_swarm.client.machine", MagicMock()) as machine:
+            self.adapter.emit(constants.TOPIC_BROADCAST_TIME_SYNC, json.dumps(payload))
+            return machine.RTC.return_value.datetime.call_args[0][0]
+
+    def test_time_sync_epoch_ms_sets_same_date_on_1970_and_2000_epoch_ports(self):
+        # rp2 counts time from 1970 and ESP32 from 2000; epoch_ms is always Unix time (#4).
+        for name, offset in (("rp2", 0), ("esp32", 946684800)):
+            for epoch_ms in (1796910852000, "1796910852000"):
+                with self.subTest(port=name, epoch_ms=epoch_ms):
+                    self.assertEqual(
+                        self._time_sync({"epoch_ms": epoch_ms}, offset),
+                        (2026, 12, 10, 4, 13, 54, 12, 0),
+                    )
+
+    def test_time_sync_epoch_ms_is_not_rounded_through_a_float(self):
+        # Boards have 32-bit floats, where epoch_ms / 1000 is off by up to a minute. CPython's
+        # 64-bit floats only show the rounding for a value this large.
+        seen = []
+        self.clock.gmtime = lambda seconds: seen.append(seconds) or time.gmtime(0)
+        self.client.connect()
+        with patch("mqtt_pico_swarm.client.machine", MagicMock()):
+            self.adapter.emit(constants.TOPIC_BROADCAST_TIME_SYNC, '{"epoch_ms": 9007199254740993999}')
+        self.assertIn(9007199254740993, seen)
 
     def test_get_config_returns_loaded_config(self):
         config = self.client.get_config()
