@@ -371,6 +371,7 @@ PicoSwarmException
   +-- ConfigurationError
   +-- MessageError
   +-- TimeoutError
+  +-- NetworkUnavailableError
 ```
 
 ### Strategy

@@ -326,6 +326,17 @@ class PicoSwarmClientTests(unittest.TestCase):
 
         self.assertEqual(len(self._command_subscriptions("broker")), 1)
 
+    def test_start_raises_importable_error_when_wifi_drops(self):
+        # Apps own WiFi and rely on this error to restart it or the board (#3).
+        from mqtt_pico_swarm import NetworkUnavailableError
+
+        self.client.connect()
+        self.adapter.connected = False
+
+        with patch("mqtt_pico_swarm.connection.is_network_available", return_value=False):
+            with self.assertRaises(NetworkUnavailableError):
+                self.client.start()
+
     def _time_sync(self, payload, port_epoch_offset=0):
         """Apply a time-sync on a port whose epoch is the offset after 1970; return the RTC tuple."""
         self.clock.gmtime = lambda seconds: time.gmtime(seconds + port_epoch_offset)

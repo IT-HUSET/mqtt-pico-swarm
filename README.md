@@ -295,7 +295,7 @@ Example configuration:
    - Build JSON payloads via `MessageBuilder` and publish with the configured QoS/retain strategy.
 3. **send_heartbeat() / start()**
    - Publish uptime, free memory, and accumulated command errors.
-   - `start()` calls `ensure_connected()` in a loop and reacts to adapter errors without crashing the device loop.
+   - `start()` reconnects to the broker when the connection drops, but raises `NetworkUnavailableError` when WiFi is down and `ConnectionError` when the reconnect attempts run out. Catch them and restart WiFi or the board.
 4. **Command handling**
    - Topic-to-callback routing with wildcard option; exceptions increment an internal error counter to surface issues.
 
