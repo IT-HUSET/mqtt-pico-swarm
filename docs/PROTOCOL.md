@@ -2,8 +2,8 @@
 
 <!-- cSpell:words Pico pico Mosquitto Synchronisation -->
 
-**Version:** 1.0  
-**Date:** November 5, 2025  
+**Version:** 1.1  
+**Date:** December 16, 2026  
 **Scope:** Communication protocol between Raspberry Pi 5 Hub (Java) and Raspberry Pi Pico W clients (Python)
 
 ---
@@ -56,6 +56,7 @@ hub/
       events
       logs
       capabilities
+      state
       commands/
         {command_type}
     registry
@@ -79,6 +80,7 @@ Every topic below uses `{device_id}` as the routing key. This is the same value 
 | `hub/devices/{device_id}/events` | Device events (errors, warnings) | 1 | No | Event-driven |
 | `hub/devices/{device_id}/logs` | Application/device log messages | 0 | No | Event-driven |
 | `hub/devices/{device_id}/capabilities` | Device capabilities (sensors, commands) | 1 | Yes | On connect / capability change |
+| `hub/devices/{device_id}/state` | Current device state per command (not yet implemented in the library) | 1 | Yes | On connect / state change |
 
 #### **Device Command Topics** (Hub -> Pico W)
 
@@ -252,42 +254,37 @@ Every topic below uses `{device_id}` as the routing key. This is the same value 
 
 **Topic:** `hub/devices/{device_id}/commands/{command_type}`
 
+A command is one flat JSON object: the command's parameters are top-level fields beside `command_id` and `type`, never nested under a `payload` object. Devices receive the parsed JSON unchanged (see `on_command` in [API.md](API.md#on_commandcommand_type-callback)).
+
 **Payload (JSON) - Example Config Command:**
 
 ```json
 {
   "command_id": "cmd-12345",
-  "device_id": "pico-001",
   "type": "update_config",
-  "payload": {
-    "heartbeat_interval": 120,
-    "sensor_sample_rate": 10,
-    "max_retries": 3
-  },
+  "heartbeat_interval": 120,
+  "sensor_sample_rate": 10,
+  "max_retries": 3,
   "timestamp": "2025-11-05T10:37:30Z"
 }
 ```
 
 **Fields:**
 
-- `command_id` (string): Unique command identifier for tracking
-- `device_id` (string): Target device identifier
-- `type` (string): Type of command
-- `payload` (object): Command-specific parameters
-- `timestamp` (ISO 8601): When command was issued
+- `command_id` (string, required): Unique command identifier, echoed in the acknowledgment. This is the canonical spelling every sender uses. Devices SHOULD also accept `commandId` from older senders (`command.get("command_id") or command.get("commandId")`).
+- `type` (string, required): For a command declared in the device's [capabilities](#8-device-capabilities-message), the command's `id`. Commands that share a `topic_suffix` are told apart by it: `display_text` and `clear_display` both go to `commands/action`.
+- Parameter fields: one top-level field per command parameter, named as in capabilities. A dotted parameter name nests: `mqtt.broker` is sent as `{"mqtt": {"broker": ...}}`.
+- `timestamp` (ISO 8601, optional): When the command was issued.
+- `device_id` (string, optional): Target device; the topic already carries it.
 
-**Payload (JSON) - Example Action Command:**
+**Payload (JSON) - Example Action Command** (the `display_text` command of `examples/waveshare-oled-HAT`):
 
 ```json
 {
   "command_id": "cmd-12346",
-  "device_id": "pico-001",
-  "type": "toggle_relay",
-  "payload": {
-    "relay_id": 1,
-    "state": "on"
-  },
-  "timestamp": "2025-11-05T10:37:35Z"
+  "type": "display_text",
+  "text": "Hej",
+  "line": 0
 }
 ```
 
@@ -416,10 +413,27 @@ Every topic below uses `{device_id}` as the routing key. This is the same value 
       ]
     }
   ],
-  "ui_hints": {},
+  "ui_hints": {
+    "layout": [
+      {
+        "type": "sensor_panel",
+        "sensor_id": "soil",
+        "title": "Jordfuktighet",
+        "primary_measure": "moisture_percent",
+        "chart": { "enabled": true, "window_minutes": 60 }
+      },
+      {
+        "type": "commands_panel",
+        "title": "Styrning",
+        "commands": ["light"]
+      }
+    ]
+  },
   "extensions": {}
 }
 ```
+
+The payload is specified by the JSON Schema [`schema/capabilities.schema.json`](schema/capabilities.schema.json); the test suite validates every example in `examples/` against it. Known objects reject unknown keys, so a misspelt key fails validation instead of being ignored by a UI; vendor-specific fields go in `extensions`. The schema cannot check cross-references (that a `layout` entry names an existing sensor, measure or command) or that no parameter name is the prefix of another.
 
 **Fields (top level):**
 
@@ -430,8 +444,56 @@ Every topic below uses `{device_id}` as the routing key. This is the same value 
 - `firmware_version` (string, optional): Firmware identifier.
 - `sensors` (array): List of sensor capability descriptors.
 - `commands` (array): List of supported command descriptors.
-- `ui_hints` (object, optional): Hints for UI layout/grouping.
-- `extensions` (object, optional): Vendor/project-specific metadata.
+- `ui_hints` (object, optional): Hints for UI layout, see [UI layout](#ui-layout-ui_hintslayout).
+- `extensions` (object, optional): Vendor/project-specific metadata; the only object that accepts arbitrary keys.
+
+**Fields (sensor):** `id` (string, required), `display_name` (string, required), `sensor_type` (string), `data_source` (object: `sensor_type`, `path` – where the sensor's readings appear in `data` messages), `measures` (array, required).
+
+**Fields (measure):** `key` (string, required, the field name in the sensor's data), `display_name` (string, required), `unit` (string), `value_type` (string), `min`, `max` (number), `precision` (integer, decimals to show).
+
+**Fields (command):**
+
+- `id` (string, required): Command identifier; sent as the command's `type` (see [Command Message](#6-command-message)).
+- `display_name` (string, required): Button or form label.
+- `command_type` (string): Informational command category.
+- `topic_suffix` (string, required): Appended to `hub/devices/{device_id}/`, e.g. `commands/light`.
+- `parameters` (array): Parameter descriptors, in form order.
+- `confirm` (boolean, optional, default `false`): When `true`, the UI asks for a second confirmation before sending the command. Use it for commands that take the device offline or are hard to undo, such as opening a setup portal or moving to another broker.
+
+**Fields (parameter):**
+
+- `name` (string, required): Field name in the sent command. Segments of letters, digits, `_` and `-` joined by single dots; a dotted name nests: `mqtt.broker` is sent as `{"mqtt": {"broker": ...}}`, and `mqtt.broker` plus `mqtt.port` in one command are sent together as `{"mqtt": {"broker": ..., "port": ...}}`. A name must not also be the prefix of another (`mqtt` beside `mqtt.port`).
+- `display_name` (string, required): Form label.
+- `type` (string, required): One of the closed list below; any other value fails validation.
+- `required` (boolean): Whether the form must have a value before sending.
+- `default`: Initial value, of the type's JSON form.
+
+| `type` | Sent as | Extra keys |
+|--------|---------|------------|
+| `string` | JSON string | – |
+| `integer` | JSON integer | `min`, `max` (optional) |
+| `number` | JSON number | `min`, `max` (optional) |
+| `boolean` | `true` / `false` | – |
+| `enum` | one of `values` (string) | `values` (required, non-empty array of strings) |
+| `rgb` | `{"r": 0-255, "g": 0-255, "b": 0-255}` | – (`default` is an `{r, g, b}` object) |
+
+`values` is allowed only on `enum`, and `min`/`max` only on `integer` and `number`.
+
+**Labels and fallbacks:** `display_name` is required on every sensor, measure, command and parameter. For devices that predate this rule, a UI shows `name` (parameter), `id` (command, sensor) or `key` (measure) in its place, and shows `device_id` when `friendly_name` is absent.
+
+#### UI layout (`ui_hints.layout`)
+
+`layout` is an array of panels, rendered in order. Each panel has a `type`; any type other than these two fails validation:
+
+- `sensor_panel`: `sensor_id` (required, a sensor `id`), `title` (optional; defaults to the sensor's `display_name`), `primary_measure` (optional, a measure `key` shown prominently), `chart` (optional object: `enabled` boolean, `window_minutes` integer ≥ 1).
+- `commands_panel`: `title` (optional), `commands` (required, non-empty array of command `id`s, in display order).
+
+**Fallbacks:**
+
+- Commands named in no `commands_panel` render in one trailing panel after the layout, in declaration order. In the example above, `trigger_data` ends up there.
+- Without `layout` (or without `ui_hints`), the UI shows all sensors, then all commands, in declaration order.
+
+**Schema version:** These rules keep `schema_version` at `1`. They only add optional keys or tighten what the examples already did; a UI reading an older payload applies the fallbacks above.
 
 **Notes:**
 
@@ -439,6 +501,41 @@ Every topic below uses `{device_id}` as the routing key. This is the same value 
   and command forms without hardcoding individual device types.
 - Devices SHOULD republish capabilities when a firmware upgrade changes the
   available sensors or commands.
+
+### 9. State Message
+
+**Topic:** `hub/devices/{device_id}/state`
+
+**QoS:** 1 (At Least Once)  
+**Retained:** Yes (a UI opened after a change still sees what the device does)
+
+> **Status:** Specified only. The library does not publish state yet; support is planned for phase 4.
+
+**Payload (JSON):**
+
+```json
+{
+  "device_id": "pico-001",
+  "timestamp": "2025-11-05T10:37:50Z",
+  "state": {
+    "light": {
+      "state": "on"
+    }
+  }
+}
+```
+
+**Fields:**
+
+- `device_id` (string): Unique device identifier.
+- `timestamp` (ISO 8601): When the state last changed.
+- `state` (object): Keyed by command `id` from capabilities. Each value is the command's parameter object as it would be sent to reproduce the current state, nested per the dot notation of [§8](#8-device-capabilities-message), without `command_id` and `type`.
+
+**Rules:**
+
+- A device publishes its complete state on connect and after each command that changes it; the retained message is replaced each time, never merged.
+- Values describe the result: a `light` command with `state: "toggle"` is stored as the resulting `"on"` or `"off"`.
+- Commands with no lasting effect (such as `trigger_data`) are left out.
 
 ---
 
@@ -472,6 +569,8 @@ According to MQTT 5.0 specification:
 | Topic | Retained | Reason |
 |-------|----------|--------|
 | `hub/devices/{device_id}/status` | Yes | Hub needs current status on connection |
+| `hub/devices/{device_id}/capabilities` | Yes | A UI renders a device from its latest capabilities |
+| `hub/devices/{device_id}/state` | Yes | A UI shows what a device does without waiting for the next command |
 | `hub/devices/registry` | Yes | System needs current device registry |
 | `hub/system/health` | Yes | Track last known hub health |
 | Heartbeats | No | No value retaining old heartbeats |
@@ -649,11 +748,12 @@ Pico W Receives Command
 - **Topic:** `hub/devices/{device_id}/commands/trigger-data`
 - **QoS:** 1
 - **Purpose:** Instruct a single device to publish its current sensor data immediately, outside the normal interval.
-- **Payload:** Optional metadata from the hub (e.g. `command_id`, `requested_at`).
+- **Payload:** `command_id` and `type`, plus optional metadata from the hub (e.g. `requested_at`).
   
   ```json
   {
     "command_id": "cmd-16273",
+    "type": "trigger_data",
     "requested_at": "2024-11-15T15:23:10Z"
   }
   ```
@@ -673,7 +773,8 @@ Pico W Receives Command
 
 ```json
 {
-  "commandId": "unique-uuid-here",
+  "command_id": "unique-uuid-here",
+  "type": "light",
   "timestamp": 1700000000,
   "action": "set",
   "state": "on",
@@ -688,7 +789,8 @@ Pico W Receives Command
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `commandId` | string (UUID) | Yes | Unique identifier echoed by acknowledgments. |
+| `command_id` | string (UUID) | Yes | Unique identifier echoed by acknowledgments. Devices SHOULD also accept `commandId` from older senders. |
+| `type` | string | Yes | `light`, the command's `id` in capabilities. |
 | `timestamp` | integer | Yes | Unix timestamp (seconds) when the command was issued. |
 | `action` | string | Yes | `set` applies provided parameters; `toggle` flips the current state and ignores `state`, `brightness`, and `color`. |
 | `state` | string | No | `on` or `off`. Ignored if `action` is `toggle`. |
@@ -701,7 +803,8 @@ Pico W Receives Command
 
   ```json
   {
-    "commandId": "cmd-12345",
+    "command_id": "cmd-12345",
+    "type": "light",
     "timestamp": 1700000000,
     "action": "set",
     "state": "on"
@@ -712,7 +815,8 @@ Pico W Receives Command
 
   ```json
   {
-    "commandId": "cmd-12346",
+    "command_id": "cmd-12346",
+    "type": "light",
     "timestamp": 1700000001,
     "action": "set",
     "state": "on",
@@ -724,7 +828,8 @@ Pico W Receives Command
 
   ```json
   {
-    "commandId": "cmd-12347",
+    "command_id": "cmd-12347",
+    "type": "light",
     "timestamp": 1700000002,
     "action": "set",
     "state": "on",
@@ -741,7 +846,8 @@ Pico W Receives Command
 
   ```json
   {
-    "commandId": "cmd-12348",
+    "command_id": "cmd-12348",
+    "type": "light",
     "timestamp": 1700000003,
     "action": "toggle"
   }
@@ -780,7 +886,7 @@ Time broadcasts SHOULD be sent whenever the hub’s clock is corrected or at lea
 
 ### 3. Acknowledgment Protocol
 
-All commands require acknowledgment:
+All commands require acknowledgment. The acknowledgment echoes the command's id as `command_id`, whichever spelling (`command_id` or the accepted `commandId`) the command used:
 
 **Pico W Acknowledgment:**
 
@@ -1029,6 +1135,7 @@ Time: 10:40:16 - Hub receives sensor data
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0 | 2025-11-05 | Initial protocol specification |
+| 1.1 | 2026-12-16 | Capabilities contract for a generic admin UI: `ui_hints.layout` and its fallback, closed parameter types (incl. `number`, `rgb`), dot-notation parameters, required `display_name`, `confirm`, JSON Schema; flat command payload with canonical `command_id` and `type` = command `id`; retained State Message (spec only) |
 
 ---
 

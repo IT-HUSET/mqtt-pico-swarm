@@ -304,49 +304,53 @@ on_command(command_type: str, callback: callable) -> None
 ```
 
 **Parameters:**
-- `command_type` (str): "config", "action", "restart", or custom type
+- `command_type` (str): Last segment of the command topic (`hub/devices/{device_id}/commands/{command_type}`): "config", "action", "restart", "trigger-data", "light", or custom type
 - `callback` (callable): Function to handle the command
 
 **Callback Signature:**
 ```python
-def callback(payload: dict) -> None:
-    # payload contains:
+def callback(command: dict) -> None:
+    # command is the received JSON, parsed and passed on unchanged (flat, no
+    # nested "payload" object), for example on commands/action:
     # {
     #   "command_id": "cmd-12345",
-    #   "device_id": "pico-001",
-    #   "type": "action",
-    #   "payload": { ... },
-    #   "timestamp": "2025-11-05T10:37:30Z"
+    #   "type": "display_text",
+    #   "text": "Hej",
+    #   "line": 0
     # }
     pass
 ```
+
+- `command_id` is the canonical id and is echoed in the acknowledgment. Senders use `command_id`; devices SHOULD also accept `commandId` from older senders: `command.get("command_id") or command.get("commandId")`.
+- `type` equals the command's `id` in the device's capabilities. Commands that share a topic (`display_text` and `clear_display` both use `commands/action`) are told apart by it.
+- The other top-level fields, apart from optional metadata such as `timestamp`, are command parameters, named as in capabilities; a dotted parameter name such as `mqtt.port` arrives nested, as `{"mqtt": {"port": 1883}}`. See [PROTOCOL.md §6 Command Message](PROTOCOL.md#6-command-message).
 
 **Note:** Callback must call `acknowledge_command()` to notify hub of completion.
 
 **Example - Config Command:**
 ```python
 @client.on_command("config")
-def handle_config(payload):
-    print(f"Received config: {payload['payload']}")
-    
+def handle_config(command):
+    print(f"Received config: {command}")
+
     # Apply configuration
-    new_interval = payload['payload'].get('heartbeat_interval', 60)
-    
+    new_interval = command.get('heartbeat_interval', 60)
+
     # Acknowledge success
-    client.acknowledge_command(payload['command_id'], "success")
+    client.acknowledge_command(command['command_id'], "success")
 ```
 
 **Example - Action Command:**
 ```python
 @client.on_command("action")
-def handle_action(payload):
-    action = payload['payload']
-    
-    if action.get('type') == 'toggle_relay':
+def handle_action(command):
+    command_id = command.get('command_id') or command.get('commandId')
+
+    if command.get('type') == 'toggle_relay':
         relay.value(1 - relay.value())
-        client.acknowledge_command(payload['command_id'], "success")
+        client.acknowledge_command(command_id, "success")
     else:
-        client.acknowledge_command(payload['command_id'], "failed", "Unknown action")
+        client.acknowledge_command(command_id, "failed", "Unknown action")
 ```
 
 ### `acknowledge_command(command_id, status, message="")`
@@ -375,21 +379,21 @@ acknowledge_command(command_id: str, status: str, message: str = "") -> bool
 **Example:**
 ```python
 @client.on_command("action")
-def handle_command(payload):
+def handle_command(command):
     try:
         # Execute command
-        perform_action(payload['payload'])
+        perform_action(command)
         
         # Acknowledge success
         client.acknowledge_command(
-            payload['command_id'],
+            command['command_id'],
             "success",
             "Action completed successfully"
         )
     except Exception as e:
         # Acknowledge failure
         client.acknowledge_command(
-            payload['command_id'],
+            command['command_id'],
             "failed",
             f"Error: {str(e)}"
         )
@@ -823,27 +827,27 @@ def on_disconnected():
 
 # Command handlers
 @client.on_command("config")
-def handle_config(payload):
+def handle_config(command):
     try:
-        interval = payload['payload'].get('heartbeat_interval', 60)
+        interval = command.get('heartbeat_interval', 60)
         client.update_config({"heartbeat_interval": interval})
-        client.acknowledge_command(payload['command_id'], "success")
+        client.acknowledge_command(command['command_id'], "success")
     except Exception as e:
-        client.acknowledge_command(payload['command_id'], "failed", str(e))
+        client.acknowledge_command(command['command_id'], "failed", str(e))
 
 @client.on_command("action")
-def handle_action(payload):
-    if payload['payload'].get('action') == 'read_now':
+def handle_action(command):
+    if command.get('type') == 'read_now':
         try:
             sensor.measure()
             client.publish_data("DHT22", {
                 "temperature": sensor.temperature(),
                 "humidity": sensor.humidity()
             }, unit="celsius")
-            client.acknowledge_command(payload['command_id'], "success")
+            client.acknowledge_command(command['command_id'], "success")
         except Exception as e:
             client.publish_event("error", "SENSOR_READ_FAILED", str(e), "warning")
-            client.acknowledge_command(payload['command_id'], "failed")
+            client.acknowledge_command(command['command_id'], "failed")
 
 # Main application
 def main():

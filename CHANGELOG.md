@@ -7,6 +7,18 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 <!-- markdownlint-disable-next-line MD024 -->
+### Added
+
+- JSON Schema for the capabilities payload (`docs/schema/capabilities.schema.json`) and a test that validates every example's published capabilities against it; `jsonschema` is installed on CPython through `requirements.txt`.
+- PROTOCOL.md §8: `ui_hints.layout` panels and their fallback, closed parameter types (incl. `number`, `rgb`), dot-notation nested parameters, required `display_name`, and `confirm`.
+- PROTOCOL.md §9: retained State Message (specification only; library support is phase 4).
+
+<!-- markdownlint-disable-next-line MD024 -->
+### Changed
+
+- API.md and PROTOCOL.md describe commands as flat JSON with canonical `command_id` (`commandId` accepted) and `type` equal to the capabilities command `id`.
+
+<!-- markdownlint-disable-next-line MD024 -->
 ### Fixed
 
 - A reconnect inside the client republishes the retained `online` status. Before, the broker's `offline` last will for the lost connection stayed retained until the device restarted (kumlien/led-hack#49).

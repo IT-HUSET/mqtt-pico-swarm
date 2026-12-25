@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IT-HUSET/mqtt-pico-swarm/blob/main/docs/schema/capabilities.schema.json",
+  "title": "Device capabilities message",
+  "description": "Payload published retained on hub/devices/{device_id}/capabilities, after MessageBuilder.capabilities injects device_id, device_type, firmware_version and schema_version. See docs/PROTOCOL.md §8.",
+  "type": "object",
+  "required": ["schema_version", "device_id", "sensors", "commands"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "device_id": { "$ref": "#/$defs/nonEmptyString" },
+    "device_type": { "type": "string" },
+    "friendly_name": { "type": "string" },
+    "firmware_version": { "type": "string" },
+    "sensors": { "type": "array", "items": { "$ref": "#/$defs/sensor" } },
+    "commands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
+    "ui_hints": { "$ref": "#/$defs/uiHints" },
+    "extensions": {
+      "type": "object",
+      "description": "Vendor or project-specific fields; the only place unknown keys are allowed."
+    }
+  },
+  "$defs": {
+    "nonEmptyString": { "type": "string", "minLength": 1 },
+
+    "sensor": {
+      "type": "object",
+      "required": ["id", "display_name", "measures"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "display_name": { "$ref": "#/$defs/nonEmptyString" },
+        "sensor_type": { "type": "string" },
+        "data_source": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sensor_type": { "type": "string" },
+            "path": { "type": "string" }
+          }
+        },
+        "measures": { "type": "array", "items": { "$ref": "#/$defs/measure" } }
+      }
+    },
+
+    "measure": {
+      "type": "object",
+      "required": ["key", "display_name"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "$ref": "#/$defs/nonEmptyString" },
+        "display_name": { "$ref": "#/$defs/nonEmptyString" },
+        "unit": { "type": "string" },
+        "value_type": { "type": "string" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "precision": { "type": "integer", "minimum": 0 }
+      }
+    },
+
+    "command": {
+      "type": "object",
+      "required": ["id", "display_name", "topic_suffix"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "display_name": { "$ref": "#/$defs/nonEmptyString" },
+        "command_type": { "type": "string" },
+        "topic_suffix": { "$ref": "#/$defs/nonEmptyString" },
+        "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
+        "confirm": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, the UI asks for a second confirmation before sending."
+        }
+      }
+    },
+
+    "rgb": {
+      "type": "object",
+      "required": ["r", "g", "b"],
+      "additionalProperties": false,
+      "properties": {
+        "r": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "g": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "b": { "type": "integer", "minimum": 0, "maximum": 255 }
+      }
+    },
+
+    "parameter": {
+      "type": "object",
+      "required": ["name", "display_name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Field name in the sent payload; dots nest it (mqtt.port is sent as {\"mqtt\": {\"port\": ...}}).",
+          "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$"
+        },
+        "display_name": { "$ref": "#/$defs/nonEmptyString" },
+        "type": { "enum": ["string", "integer", "number", "boolean", "enum", "rgb"] },
+        "required": { "type": "boolean" },
+        "default": true,
+        "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "min": { "type": "number" },
+        "max": { "type": "number" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "enum" } } },
+          "then": { "required": ["values"] },
+          "else": { "not": { "required": ["values"] } }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["integer", "number"] } } },
+          "else": { "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } } },
+          "then": { "properties": { "default": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "integer" } } },
+          "then": { "properties": { "default": { "type": "integer" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "number" } } },
+          "then": { "properties": { "default": { "type": "number" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "boolean" } } },
+          "then": { "properties": { "default": { "type": "boolean" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "enum" } } },
+          "then": { "properties": { "default": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "rgb" } } },
+          "then": { "properties": { "default": { "$ref": "#/$defs/rgb" } } }
+        }
+      ]
+    },
+
+    "uiHints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "layout": {
+          "type": "array",
+          "description": "Panels in display order. Commands named in no commands_panel render in a trailing panel after the layout.",
+          "items": {
+            "oneOf": [{ "$ref": "#/$defs/sensorPanel" }, { "$ref": "#/$defs/commandsPanel" }]
+          }
+        }
+      }
+    },
+
+    "sensorPanel": {
+      "type": "object",
+      "required": ["type", "sensor_id"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "sensor_panel" },
+        "sensor_id": { "$ref": "#/$defs/nonEmptyString" },
+        "title": { "type": "string" },
+        "primary_measure": { "$ref": "#/$defs/nonEmptyString" },
+        "chart": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "window_minutes": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+
+    "commandsPanel": {
+      "type": "object",
+      "required": ["type", "commands"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "commands_panel" },
+        "title": { "type": "string" },
+        "commands": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonEmptyString" } }
+      }
+    }
+  }
+}
