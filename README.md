@@ -65,7 +65,7 @@ Key goals:
 
 | Board | Status |
 | --- | --- |
-| Raspberry Pi Pico W | The original target; all examples are written for it. Not yet run with the changes under `[Unreleased]` in the changelog. |
+| Raspberry Pi Pico W | The original target; all examples are written for it. Not yet run with 1.2.0. |
 | ESP32-S3 | Tested with MicroPython 1.28: connect, reconnect, built-in and custom commands. The examples use Pico W pins and sensors and need adapting. |
 
 ### ESP32: put `/lib` first on the import path
@@ -156,7 +156,7 @@ graph TD
    ```python
    >>> import mqtt_pico_swarm
    >>> mqtt_pico_swarm.__version__
-   '1.1.1-SNAPSHOT'
+   '1.2.0'
    ```
 
 5. Copy `examples/internal-temp-sensor/config.json.example` to the board as `config.json` and update broker credentials.
