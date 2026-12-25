@@ -304,14 +304,20 @@ def main():
         client.publish_capabilities(CAPABILITIES)
 
         _log("Startar huvudloopen. Tryck Ctrl+C för att avsluta.")
-        last_publish = 0
-        heartbeat_interval = client.get_config().get("heartbeat_interval", 60)
-        last_heartbeat = time.time()
+        heartbeat_interval_ms = client.get_config().get("heartbeat_interval", 60) * 1000
+        # Ticks, not time.time(): time sync can set the clock while the loop runs.
+        last_ticks = time.ticks_ms()
+        since_publish_ms = PUBLISH_INTERVAL * 1000  # publish in the first round
+        since_heartbeat_ms = 0
 
         mqtt_connected = True
 
         while True:
-            now = time.time()
+            ticks = time.ticks_ms()
+            elapsed_ms = time.ticks_diff(ticks, last_ticks)
+            last_ticks = ticks
+            since_publish_ms += elapsed_ms
+            since_heartbeat_ms += elapsed_ms
 
             try:
                 # Säkerställ uppkoppling och processa inkommande kommandon
@@ -325,14 +331,14 @@ def main():
                     mqtt_connected = True
 
                 # Publicera sensordata enligt intervall
-                if mqtt_connected and now - last_publish >= PUBLISH_INTERVAL:
+                if mqtt_connected and since_publish_ms >= PUBLISH_INTERVAL * 1000:
                     publish_temperature_reading()
-                    last_publish = now
+                    since_publish_ms = 0
 
                 # Skicka heartbeat enligt konfigurationen
-                if mqtt_connected and now - last_heartbeat >= heartbeat_interval:
-                    client.send_heartbeat(now=now)
-                    last_heartbeat = now
+                if mqtt_connected and since_heartbeat_ms >= heartbeat_interval_ms:
+                    client.send_heartbeat()
+                    since_heartbeat_ms = 0
 
                 time.sleep(0.1)
             except KeyboardInterrupt:

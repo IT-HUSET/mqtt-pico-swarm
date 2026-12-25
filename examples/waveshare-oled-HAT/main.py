@@ -379,9 +379,11 @@ def main() -> None:
         client.publish_capabilities(CAPABILITIES)
 
         _log("Starting main loop. Press Ctrl+C to exit.")
-        heartbeat_interval = client.get_config().get("heartbeat_interval", 60)
-        last_heartbeat = time.time()
-        last_publish = 0.0
+        heartbeat_interval_ms = client.get_config().get("heartbeat_interval", 60) * 1000
+        # Ticks, not time.time(): time sync can set the clock while the loop runs.
+        last_ticks = time.ticks_ms()
+        since_publish_ms = PUBLISH_INTERVAL * 1000  # publish in the first round
+        since_heartbeat_ms = 0
         button_a_last = _button_a.value() if _button_a is not None else 1
         button_b_last = _button_b.value() if _button_b is not None else 1
         connection = client._connection_manager  # pylint: disable=protected-access
@@ -391,7 +393,11 @@ def main() -> None:
         mqtt_connected = True
 
         while True:
-            now = time.time()
+            ticks = time.ticks_ms()
+            elapsed_ms = time.ticks_diff(ticks, last_ticks)
+            last_ticks = ticks
+            since_publish_ms += elapsed_ms
+            since_heartbeat_ms += elapsed_ms
 
             try:
                 try:
@@ -442,13 +448,13 @@ def main() -> None:
                             pass
                     button_b_last = value
 
-                if mqtt_connected and now - last_publish >= PUBLISH_INTERVAL:
+                if mqtt_connected and since_publish_ms >= PUBLISH_INTERVAL * 1000:
                     publish_temperature_reading()
-                    last_publish = now
+                    since_publish_ms = 0
 
-                if mqtt_connected and now - last_heartbeat >= heartbeat_interval:
-                    client.send_heartbeat(now=now)
-                    last_heartbeat = now
+                if mqtt_connected and since_heartbeat_ms >= heartbeat_interval_ms:
+                    client.send_heartbeat()
+                    since_heartbeat_ms = 0
 
                 time.sleep(0.1)
             except KeyboardInterrupt:

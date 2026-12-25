@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
 
 - `docs/PROTOCOL.md`: use a broker that stores every retained message, and let a heartbeat override a retained `offline` (#17).
 
+<!-- markdownlint-disable-next-line MD024 -->
+### Fixed
+
+- Examples: heartbeats and sensor readings keep their interval when the clock is set while the device runs, as in `start()` since 1.2.2 (#18). A device built from an example needs the same change in its own main loop.
+
 ## [1.2.2] - 2026-12-25
 
 <!-- markdownlint-disable-next-line MD024 -->
