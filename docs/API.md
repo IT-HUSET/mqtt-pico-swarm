@@ -134,8 +134,12 @@ start() -> None
 **Behavior:**
 - Starts periodic heartbeat messages (interval from config)
 - Begins listening for incoming commands
-- Automatically handles reconnections
-- Runs indefinitely until `stop()` is called or exception occurs
+- Reconnects to the broker when the MQTT connection drops, with up to `max_reconnect_attempts` attempts
+- Runs until `stop()` is called or an error below is raised
+
+**Raises:**
+- `NetworkUnavailableError` when WiFi is down. The library never starts WiFi, so the application has to restart it, or the board. It is not a subclass of `ConnectionError`; both are subclasses of `PicoSwarmException`.
+- `ConnectionError` when the last reconnect attempt fails, or when a heartbeat cannot be sent.
 
 **Must be called after** `connect()`
 
@@ -144,8 +148,12 @@ start() -> None
 client = PicoSwarmClient()
 client.connect()
 
-# This call blocks indefinitely
-client.start()
+# Blocks until stop() is called or the connection is lost for good
+try:
+    client.start()
+except PicoSwarmException as error:
+    print("Restarting:", error)
+    machine.reset()
 ```
 
 ### `stop()`
@@ -159,7 +167,7 @@ stop() -> None
 **Behavior:**
 - Stops heartbeat timer
 - Stops command listener
-- Gracefully disconnects from MQTT and WiFi
+- Gracefully disconnects from MQTT; WiFi stays up
 - Publishes final offline status
 
 **Example:**
@@ -672,6 +680,7 @@ PicoSwarmException (base for all library exceptions)
   +-- ConfigurationError
   +-- MessageError
   +-- TimeoutError
+  +-- NetworkUnavailableError
 ```
 
 ### Error Handling Best Practices

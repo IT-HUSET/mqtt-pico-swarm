@@ -21,6 +21,8 @@ from .messages import MessageBuilder
 from .mqtt import MQTTAdapter
 from .utils import json_loads, log
 
+_SECONDS_1970_TO_2000 = 946684800
+
 
 class PicoSwarmClient:
     """Main user-facing API for MQTT Pico Swarm devices."""
@@ -300,13 +302,19 @@ class PicoSwarmClient:
         timestamp_str = data.get("timestamp")
         epoch_seconds = None
 
+        # Integer division: a board's 32-bit float would be off by up to two minutes.
         if isinstance(epoch_ms, (int, float)):
-            epoch_seconds = int(epoch_ms / 1000)
+            epoch_seconds = int(epoch_ms) // 1000
         elif isinstance(epoch_ms, str):
             try:
-                epoch_seconds = int(int(epoch_ms) / 1000)
+                epoch_seconds = int(epoch_ms) // 1000
             except ValueError:
                 epoch_seconds = None
+
+        # epoch_ms is Unix time, but some ports (ESP32) count from 2000. The timestamp path below
+        # already gets the port's own epoch from mktime().
+        if epoch_seconds is not None and self._time.gmtime(0)[0] == 2000:
+            epoch_seconds -= _SECONDS_1970_TO_2000
 
         if epoch_seconds is None and isinstance(timestamp_str, str):
             epoch_seconds = self._parse_iso8601(timestamp_str)

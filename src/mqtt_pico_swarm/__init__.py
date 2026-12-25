@@ -19,7 +19,8 @@ from .errors import (
     ConnectionError,
     ConfigurationError,
     MessageError,
-    TimeoutError
+    TimeoutError,
+    NetworkUnavailableError
 )
 from .constants import (
     COMMAND_TYPE_CONFIG,
@@ -37,6 +38,7 @@ __all__ = [
     "ConfigurationError",
     "MessageError",
     "TimeoutError",
+    "NetworkUnavailableError",
     "COMMAND_TYPE_CONFIG",
     "COMMAND_TYPE_ACTION",
     "COMMAND_TYPE_RESTART",
