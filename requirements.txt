@@ -1,5 +1,5 @@
 # MicroPython dependencies (skipped on CPython)
-micropython-umqtt.robust2; platform_python_implementation == "MicroPython"
+micropython-umqtt.simple2; platform_python_implementation == "MicroPython"
 
 # Test dependencies (CPython only)
 jsonschema>=4.18; platform_python_implementation != "MicroPython"

@@ -219,34 +219,27 @@ code .
 3. Select your Pico W device
 4. VS Code creates `.vscode/` folder with settings
 
-### 3. Install umqtt.robust2 Dependency
+### 3. Install umqtt.simple2 Dependency
 
-This library requires **umqtt.robust2** for MQTT functionality.
-
-#### Install via MicroPico REPL:
-
-1. Command Palette â†’ **"MicroPico: Connect"**
-2. In REPL terminal, run:
-
-```python
-import upip
-upip.install("micropython-umqtt.robust2")
-```
-
-Wait for installation to complete.
-
-#### Alternative: Using mpremote (if installed)
+This library requires **umqtt.simple2** for MQTT functionality. It is not in the `mip` index, so download the source archive from PyPI and copy its `umqtt` folder to the board with [mpremote](https://docs.micropython.org/en/latest/reference/mpremote.html):
 
 ```bash
-mpremote connect /dev/ttyACM0 mip install umqtt.robust2
+curl -LO https://files.pythonhosted.org/packages/source/m/micropython-umqtt.simple2/micropython-umqtt.simple2-2.2.0.tar.gz
+tar -xzf micropython-umqtt.simple2-2.2.0.tar.gz
+mpremote fs mkdir :lib   # skip if /lib already exists
+mpremote fs cp -r micropython-umqtt.simple2-2.2.0/umqtt :lib/
 ```
+
+`python scripts/deploy_demo.py --install-umqtt` does the same, but also installs the library and a demo, and replaces `main.py` on the board.
+
+On ESP32, also put `/lib` first on the import path, see [Supported boards](../README.md#supported-boards).
 
 **Verify installation:**
 
 In REPL:
 ```python
-from umqtt.robust2 import MQTTClient
-print("umqtt.robust2 installed successfully")
+from umqtt.simple2 import MQTTClient
+print("umqtt.simple2 installed successfully")
 ```
 
 ### 4. Clone mqtt-pico-swarm Repository
@@ -462,7 +455,7 @@ Run via: **MicroPico: Run current file** (Ctrl+Shift+P)
 Create `test_mqtt.py`:
 
 ```python
-from umqtt.robust2 import MQTTClient
+from umqtt.simple2 import MQTTClient
 
 print("Testing MQTT connection...")
 
@@ -572,7 +565,7 @@ print("Signal:", wlan.status('rssi'))
 
 **Debug:**
 ```python
-from umqtt.robust2 import MQTTClient
+from umqtt.simple2 import MQTTClient
 import socket
 
 # Test connection
@@ -614,13 +607,9 @@ gc.collect()
 - Check file names match exactly
 - Re-upload `src/` folder contents
 
-#### Problem: `ImportError: no module named 'umqtt'`
+#### Problem: `ImportError: no module named 'umqtt'`, or "Failed to create MQTT client"
 
-**Solution:**
-```python
-import upip
-upip.install("micropython-umqtt.robust2")
-```
+**Solution:** Install `umqtt.simple2`, see [Install umqtt.simple2 Dependency](#3-install-umqttsimple2-dependency). On ESP32, also put `/lib` first on the import path, see [Supported boards](../README.md#supported-boards).
 
 ---
 
