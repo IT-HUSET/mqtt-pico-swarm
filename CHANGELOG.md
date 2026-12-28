@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable-next-line MD024 -->
 ### Fixed
 
+- `stop()` called from a command callback no longer leaves the device connected with the status `online` when a heartbeat is due at the same time (#24).
 - Examples: heartbeats and sensor readings keep their interval when the clock is set while the device runs, as in `start()` since 1.2.2 (#18). A device built from an example needs the same change in its own main loop.
 
 ## [1.2.2] - 2026-12-25
