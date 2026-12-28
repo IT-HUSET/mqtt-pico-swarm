@@ -420,7 +420,7 @@ class PicoSwarmClientTests(unittest.TestCase):
             rounds[0] += 1
             if rounds[0] == 70:
                 clock.set_clock(clock.time() + clock_jump)
-            if rounds[0] == 201:
+            if rounds[0] == 202:  # the round after the heartbeat at 20 s
                 client._running = False
 
         self.adapter.check_message = check_message
