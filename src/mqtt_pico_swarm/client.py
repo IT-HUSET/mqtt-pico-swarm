@@ -117,6 +117,9 @@ class PicoSwarmClient:
                 # Backoff handled by connection manager; continue looping.
                 continue
 
+            if not self._running:
+                break  # a callback called stop(); publishing now would reconnect
+
             uptime = self._update_uptime()
             if last_heartbeat is None or uptime - last_heartbeat >= heartbeat_interval_ms:
                 self._send_heartbeat()

@@ -437,6 +437,23 @@ class PicoSwarmClientTests(unittest.TestCase):
                 self.adapter.published_messages.clear()
                 self.assertEqual(self._heartbeat_uptimes(jump), [0, 5, 10, 15, 20])
 
+    def test_stop_from_a_callback_leaves_the_device_offline(self):
+        # A heartbeat is due in the first round. Sending it after stop() would reconnect, and the
+        # hub would show a stopped device as online (#24).
+        @self.client.on_command(constants.COMMAND_TYPE_RESTART)
+        def handle(command):
+            self.client.stop()
+
+        topic = constants.device_command_topic("pico-001", constants.COMMAND_TYPE_RESTART)
+        self.adapter.check_message = lambda: self.adapter.callback(topic, b"{}")
+        self.client.connect()
+        self.client.start()
+
+        self.assertFalse(self.client.is_connected())
+        last_topic, payload = self.adapter.published_messages[-1][:2]
+        self.assertEqual(last_topic, constants.status_topic("pico-001"))
+        self.assertEqual(json.loads(payload)["status"], "offline")
+
     def test_uptime_restarts_at_connect(self):
         self.client.connect()
         self.clock.sleep(10)
